@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0
+
+- Add a local connection form for opt-in SSH/SFTP device log collection.
+- Pin SSH host identity, test readable logs before saving credentials, and keep
+  credentials outside status, evidence and exports.
+- Read bounded tails of supported logs without remote commands or file writes;
+  preserve collected messages in rolling buffers and incident captures.
+- Show connection status and readable log paths in device details.
+
 ## 0.4.0
 
 - Compact, grouped controller and touchscreen cards with equal-width actions aligned at the bottom.

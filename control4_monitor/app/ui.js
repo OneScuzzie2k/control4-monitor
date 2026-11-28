@@ -48,6 +48,9 @@ function renderDetails() {
   $('detailData').replaceChildren();
   pair($('detailData'), 'Last check', time(d.last_sample));
   pair($('detailData'), 'Last device log', d.last_syslog ? time(d.last_syslog) : 'No logs received');
+  pair($('detailData'), 'SFTP log reader', d.log_reader?.state || 'Not configured');
+  if (d.log_reader?.last_poll) pair($('detailData'), 'Last log poll', time(d.log_reader.last_poll));
+  if (d.log_reader?.paths?.length) pair($('detailData'), 'Readable files', d.log_reader.paths.join(', '));
   if (d.checks?.ping) pair($('detailData'), 'Ping', d.checks.ping.ok ? d.checks.ping.ms + ' ms' : d.checks.ping.error);
   for (const [port, result] of Object.entries(d.checks?.tcp || {})) pair($('detailData'), 'TCP ' + port, result.ok ? `Open (${result.ms} ms)` : result.error);
 }
@@ -119,7 +122,7 @@ async function refresh() {
     $('records').replaceChildren();
     for (const r of records) {
       const tr = el('tr'); tr.append(el('td', time(r.ts)), el('td', names[r.device] || r.device), el('td', r.kind),
-        el('td', r.kind === 'syslog' ? r.payload.message : JSON.stringify(r.payload), 'message'));
+        el('td', r.kind === 'syslog' || r.kind === 'device_log' ? (r.payload.path ? r.payload.path + '\n' : '') + r.payload.message : JSON.stringify(r.payload), 'message'));
       $('records').append(tr);
     }
     $('error').textContent = '';
@@ -172,4 +175,38 @@ $('detailRemove').addEventListener('click', () => {
 for (const tab of document.querySelectorAll('.tab')) tab.addEventListener('click', () => {
   for (const panel of document.querySelectorAll('.view-panel')) panel.hidden = panel.id !== tab.dataset.panel;
   for (const item of document.querySelectorAll('.tab')) item.classList.toggle('active', item === tab);
+});
+let logDeviceId = null, logPin = null;
+$('detailLogs').addEventListener('click', () => {
+  logDeviceId = detailId; logPin = null;
+  $('logTarget').textContent = names[logDeviceId];
+  $('logFingerprint').textContent = 'Check the identity before connecting.';
+  $('logUsername').value = ''; $('logPassword').value = ''; $('logConsent').checked = false;
+  $('logError').textContent = ''; $('detailDialog').close(); $('logDialog').showModal();
+});
+$('cancelLogs').addEventListener('click', () => $('logDialog').close());
+$('logDialog').addEventListener('close', () => { $('logPassword').value = ''; logPin = null; });
+$('inspectLogHost').addEventListener('click', async () => {
+  $('inspectLogHost').disabled = true; $('logError').textContent = '';
+  try {
+    const result = await request('api/log-connection', {device: logDeviceId, action: 'inspect'});
+    logPin = result.fingerprint; $('logFingerprint').textContent = 'SSH host key: ' + logPin + ' — verify against a trusted connection to this controller.';
+    $('logConsent').checked = false;
+  } catch (error) { logPin = null; $('logError').textContent = error.message; }
+  finally { $('inspectLogHost').disabled = false; }
+});
+$('logForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!logPin) { $('logError').textContent = 'Check and verify the SSH identity first.'; return; }
+  $('connectLogs').disabled = true;
+  try {
+    await request('api/log-connection', {device: logDeviceId, action: 'connect', username: $('logUsername').value,
+      password: $('logPassword').value, fingerprint: logPin, confirmed: $('logConsent').checked});
+    $('logDialog').close(); await refresh(); showDetails(logDeviceId);
+  } catch (error) { $('logError').textContent = error.message; }
+  finally { $('connectLogs').disabled = false; }
+});
+$('disconnectLogs').addEventListener('click', async () => {
+  try { await request('api/log-connection', {device: logDeviceId, action: 'disconnect'}); $('logDialog').close(); await refresh(); showDetails(logDeviceId); }
+  catch (error) { $('logError').textContent = error.message; }
 });

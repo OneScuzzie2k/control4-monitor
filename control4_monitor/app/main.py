@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from core import Health, Store, load_options
 from discovery import discover
+from logreader import LogReader
 
 
 def device_options(device):
@@ -98,6 +99,7 @@ class Monitor:
         self.mqtt_base = "control4_monitor"
         self.device_revision = 0
         self.discovery_lock = threading.Lock()
+        self.log_reader = LogReader(self, data_dir)
 
     def device_config(self):
         with self.lock:
@@ -144,8 +146,9 @@ class Monitor:
             return self.device_config()
 
     def snapshot(self):
+        log_states = {d.id: self.log_reader.status(d.id) for d in list(self.devices)}
         with self.lock:
-            return dict(devices=list(self.status.values()), mqtt=self.mqtt_state,
+            return dict(devices=[dict(s, log_reader=log_states.get(s['id'])) for s in self.status.values()], mqtt=self.mqtt_state,
                         syslog=self.syslog_state, started_at=self.started_at,
                         last_cycle=self.last_cycle, dropped_logs=self.dropped_logs,
                         retention_minutes=self.cfg["retention_minutes"],
@@ -383,7 +386,7 @@ def make_handler(monitor, supervisor_mode=True):
                 return
             # A cross-origin page cannot send this header without a CORS preflight.
             if self.headers.get("X-Control4-Monitor") != "1" or self.path not in (
-                    "/api/capture", "/api/devices", "/api/discover"):
+                    "/api/capture", "/api/devices", "/api/discover", "/api/log-connection"):
                 self.send_error(403)
                 return
             try:
@@ -393,6 +396,14 @@ def make_handler(monitor, supervisor_mode=True):
                 payload = json.loads(self.rfile.read(length))
                 if not isinstance(payload, dict):
                     raise ValueError("Expected a JSON object")
+                if self.path == "/api/log-connection":
+                    try:
+                        self.json_response(monitor.log_reader.configure(payload))
+                    except ValueError as error:
+                        self.json_response({"error": str(error)}, 400)
+                    except Exception:
+                        self.json_response({"error": "Connection failed. Check the SSH account, controller identity, log permissions and SFTP support."}, 400)
+                    return
                 if self.path == "/api/devices":
                     self.json_response({"devices": monitor.change_device(payload.get("action"), payload)})
                     return
@@ -455,7 +466,7 @@ def make_handler(monitor, supervisor_mode=True):
                     value = query.get("incident", [None])[0]
                     result = monitor.store.export(int(value) if value else None)
                     result["devices"] = [dict(id=d.id, name=d.name, host=d.host, kind=d.kind) for d in monitor.devices]
-                    result["limitations"] = "Probe checks do not measure Zigbee health. Syslog contains only messages explicitly forwarded to this receiver."
+                    result["limitations"] = "Probe checks do not measure Zigbee health. Logs require configured forwarding or authenticated SFTP. Device log timestamps are collection times; original timestamps remain in messages."
                     body = json.dumps(result, indent=2).encode()
                     content_type, download = "application/json", True
                 else:
@@ -486,7 +497,8 @@ def main():
     supervisor_mode = bool(os.environ.get("SUPERVISOR_TOKEN"))
     server = ThreadingHTTPServer(("0.0.0.0" if supervisor_mode else "127.0.0.1", 8099),
                                 make_handler(monitor, supervisor_mode))
-    workers = [threading.Thread(target=server.serve_forever, daemon=True)]
+    workers = [threading.Thread(target=server.serve_forever, daemon=True),
+               threading.Thread(target=monitor.log_reader.worker, daemon=True)]
     if cfg["syslog_enabled"]:
         workers.append(threading.Thread(target=monitor.syslog_worker, daemon=True))
     if cfg["mqtt_enabled"]:

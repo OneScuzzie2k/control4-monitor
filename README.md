@@ -4,9 +4,10 @@ A Home Assistant add-on for watching Control4 controllers and touchscreens and
 preserving evidence when something drops out. Configure your own device IPs in
 Home Assistant. This repository contains generic code only.
 
-**Experimental v0.4.0.** Network monitoring and a syslog receiver are implemented.
-Automatic retrieval of internal Control4 logs, CPU/memory statistics and Zigbee
-status is **not** implemented. No Control4 credentials are required.
+**Experimental v0.5.0.** Network monitoring, syslog receiving and opt-in SFTP log
+collection are implemented. CPU/memory statistics and direct Zigbee status are
+not measured. Network monitoring requires no Control4 credentials; SFTP requires
+a valid account, readable log files and an available SFTP subsystem.
 
 ## Features
 
@@ -49,7 +50,7 @@ include the add-on in your HA backups. The app does not install its own updates.
 ## Configuration
 
 Use **Add device** in the dashboard for the name/room, IP, device type, optional
-service ports and ping setting. **Edit** and **Remove** are on each device card.
+service ports and ping setting. **Edit** and **Remove** are under **View details**.
 Changes take effect without a restart and remain local. Removing a device stops
 monitoring it while keeping existing evidence and saved incidents.
 
@@ -131,6 +132,36 @@ before restarting it, and obtain Control4 diagnostics if available.
 
 ## Collecting device logs
 
+### Optional authenticated SFTP collection
+
+Open **View details → Connect device logs** for the controller. Use **Check SSH
+identity** and verify its SHA256 host-key fingerprint using a trusted connection.
+Enter an existing dedicated SSH username/password in this local HA form, confirm
+local storage, and choose **Test & save connection**. The connection is saved only
+after SFTP can read supported logs. The app does not create controller accounts.
+An open SSH port alone does not guarantee SFTP support or permission to read logs.
+
+The reader polls every 30 seconds, backing off five minutes after failures. It
+never executes remote commands or writes controller files. It reads regular files
+named zap, zserver2, ioserver, director, c4faultd, messages, syslog or kern, with an
+optional `.log` suffix, under `/var/log` and `/var/log/debug`. Connection state and
+readable paths appear in device details. Other file names are not collected.
+
+Reads are limited to 16 KiB per file and 64 KiB per poll. Initial connection and
+restart capture recent tails, which can duplicate previous records. Truncation or
+changed file prefixes reset the offset; rapid rotation, same-prefix replacements
+and high-volume output may lose data. Collection time is recorded separately from
+original timestamps in the text. Network/manual incidents retain these messages;
+SFTP text alone does not trigger error-level syslog incidents.
+
+Credentials are stored in `/data/log_credentials.json` with restrictive file
+permissions. They are excluded from API responses, evidence downloads and this
+repository, but HA backups may contain them. Use **Disconnect logs** to remove the
+saved connection. Use an account with only the permissions it needs; the app's
+read-only operations do not themselves restrict what that account can do elsewhere.
+
+### Forwarded syslog
+
 The add-on continuously produces its own timestamped diagnostic records. It also
 listens for **forwarded syslog on UDP 5514**, accepting packets only from configured
 device IPs. The dashboard shows **Last device log: Never** until a message arrives.
@@ -140,7 +171,8 @@ Configuring a device IP in this add-on does **not** enable logging on that devic
 Control4 exposes diagnostic logging through its own tooling; this app does not
 assume those interfaces are syslog or implement their proprietary protocols. Verify
 whether your model/OS can forward syslog using supported settings. If it cannot,
-collect internal logs using Composer/System Manager separately. Do not assume all
+use authenticated SFTP where available or collect logs using Composer/System Manager.
+Do not assume all
 Director or Zigbee log messages are being captured just because probes work.
 
 For a source with supported syslog forwarding, set the destination to your HA

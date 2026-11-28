@@ -6,6 +6,7 @@ __pycache__/
 data/
 options.json
 devices.json
+log_credentials.json
 *.db
 *.db-*
 *.sqlite*

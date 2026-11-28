@@ -1,7 +1,7 @@
 """Configuration, bounded evidence store, and debounced device health.
 
-Only probe results and explicitly forwarded logs are collected. No Control4
-credentials, undocumented management protocol, or remote shell is used.
+Stores probe results, explicitly forwarded logs and opt-in SFTP log reads.
+Credentials are managed separately and never written to the evidence store.
 """
 from __future__ import annotations
 
