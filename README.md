@@ -4,7 +4,7 @@ A Home Assistant add-on for watching Control4 controllers and touchscreens and
 preserving evidence when something drops out. Configure your own device IPs in
 Home Assistant. This repository contains generic code only.
 
-**Experimental v0.6.0.** Network monitoring, Control4 management log streams,
+**Experimental v0.6.1.** Network monitoring, Control4 management log streams,
 syslog receiving and optional SFTP collection are implemented. CPU/memory statistics and direct Zigbee status are
 not measured. Network monitoring requires no Control4 credentials; SFTP requires
 a valid account, readable log files and an available SFTP subsystem.
@@ -159,6 +159,13 @@ Fresh timestamped error messages and Ethernet link events automatically preserve
 an incident, even if ping checks pass. Old replayed messages do not create new
 incidents. Collection time and the original timestamp in each message are kept.
 Use **Stop Control4 logs** to disconnect. Optional SFTP remains under Advanced.
+
+Loss of an established log stream also preserves the preceding buffer, even if
+ping continues working. Failed streams are grouped into an open management
+incident. After reconnection, another ten minutes are captured. Initial missing
+log files, intentional five-minute renewals and add-on shutdown do not trigger
+these incidents. Saved incidents survive rolling-buffer cleanup and restarts;
+the newest 20 incidents are kept by default, subject to configured size limits.
 
 Avoid raw TCP probes against the TLS management port: opening and closing it
 without a TLS handshake can generate controller errors. Use this logging

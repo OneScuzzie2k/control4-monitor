@@ -174,7 +174,7 @@ class Store:
             # Keep one open incident per host, even if the process restarts.
             existing = None if manual else self.db.execute(
                 "SELECT id FROM incidents WHERE device=? AND recovered_at IS NULL AND trigger=? "
-                "AND (trigger='network' OR capture_until>=?) ORDER BY id DESC LIMIT 1",
+                "AND (trigger IN ('network','management') OR capture_until>=?) ORDER BY id DESC LIMIT 1",
                 (device, trigger, now)).fetchone()
             if existing:
                 return existing["id"]
@@ -189,12 +189,12 @@ class Store:
             self._prune_incidents()
             return incident_id
 
-    def recover(self, device, ts=None):
+    def recover(self, device, ts=None, trigger='network'):
         now = time.time() if ts is None else ts
         with self.lock, self.db:
             # Start a new post-recovery capture, even after a lengthy outage.
             active = self.db.execute(
-                "SELECT id FROM incidents WHERE device=? AND recovered_at IS NULL AND trigger='network'", (device,)).fetchall()
+                "SELECT id FROM incidents WHERE device=? AND recovered_at IS NULL AND trigger=?", (device, trigger)).fetchall()
             for row in active:
                 self.db.execute("UPDATE incidents SET recovered_at=?,capture_until=? WHERE id=?",
                                 (now, now + self.cfg["incident_post_minutes"] * 60, row["id"]))

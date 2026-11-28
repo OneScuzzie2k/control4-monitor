@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.1
+
+- Preserve the preceding hour when an established Control4 log stream disconnects,
+  including service failures while network checks remain healthy.
+- Group failed streams into an open management incident and capture another ten
+  minutes when the failed streams reconnect. Retain incidents across restarts.
+- Ignore unavailable initial log paths and intentional stream renewal/shutdown
+  when deciding whether to open an incident.
+
 ## 0.6.0
 
 - Stream Control4 logs through the existing System Manager TLS service on compatible

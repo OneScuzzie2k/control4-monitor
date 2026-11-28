@@ -77,6 +77,7 @@ class Control4Logs:
         self.lock = threading.RLock()
         self.connections = json.loads(self.path.read_text()) if self.path.exists() else {}
         self.states, self.stream_states = {}, {}
+        self.failed_streams = set()
         self.generation = collections.defaultdict(int)
         self.seen = collections.defaultdict(lambda: collections.deque(maxlen=256))
 
@@ -166,6 +167,7 @@ class Control4Logs:
 
     def stream(self, device_id, path, generation):
         key = (device_id, path)
+        ever_streamed = False
         while self.active(device_id, generation):
             connection = None
             retry_delay = 1
@@ -178,7 +180,7 @@ class Control4Logs:
                 connection.sendall(('tail ' + path + '\n').encode())
                 with self.lock:
                     self.stream_states[key]['state'] = 'Streaming'
-                pending, first = b'', True
+                pending, first, received_log = b'', True, False
                 renew_at = time.monotonic() + 300  # Refresh paths after server-side rotation.
                 second, count = int(time.monotonic()), 0
                 while self.active(device_id, generation) and time.monotonic() < renew_at:
@@ -191,6 +193,11 @@ class Control4Logs:
                     pending += data.replace(b'\x00', b'')  # System Manager heartbeat.
                     if re.search(rb'(?:^|\n)ERROR\r?\n', pending) or b'Invalid command' in pending or b'No such file' in pending:
                         raise OSError('Log stream unavailable')
+                    if data.strip(b'\x00\r\n '):
+                        ever_streamed = True
+                        if not received_log:
+                            self.stream_recovered(device_id, path)
+                            received_log = True
                     while b'\n' in pending:
                         line, pending = pending.split(b'\n', 1)
                         current = int(time.monotonic())
@@ -209,6 +216,8 @@ class Control4Logs:
                     first = False
             except Exception:
                 retry_delay = 60
+                if ever_streamed and self.active(device_id, generation):
+                    self.stream_failed(device_id, path)
                 with self.lock:
                     if self.generation[device_id] == generation:
                         self.stream_states[key] = dict(state='Unavailable; retrying in 60 seconds')
@@ -218,6 +227,29 @@ class Control4Logs:
             for _ in range(retry_delay):
                 if not self.active(device_id, generation) or self.monitor.stop.wait(1):
                     return
+
+    def stream_failed(self, device_id, path):
+        key = (device_id, path)
+        with self.lock:
+            if key in self.failed_streams:
+                return
+            self.failed_streams.add(key)
+        now = time.time()
+        self.monitor.store.add(device_id, 'log_connection', dict(event='disconnected', path=path), now)
+        self.monitor.store.incident(device_id,
+            'Established Control4 log connection lost; inspect preserved logs and network checks',
+            now, trigger='management')
+
+    def stream_recovered(self, device_id, path):
+        key = (device_id, path)
+        with self.lock:
+            was_failed = key in self.failed_streams
+            self.failed_streams.discard(key)
+            remaining = any(d == device_id for d, _ in self.failed_streams)
+        if was_failed:
+            self.monitor.store.add(device_id, 'log_connection', dict(event='reconnected', path=path))
+        if not remaining:
+            self.monitor.store.recover(device_id, trigger='management')
 
     def worker(self):
         threads = {}

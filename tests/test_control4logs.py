@@ -98,3 +98,42 @@ class Control4LogTests(unittest.TestCase):
         connection.sendall.assert_called_once_with(('tail '+PATHS[0]+'\n').encode())
         self.assertEqual(self.monitor.store.records()[0]['payload']['message'], line.decode().strip())
         connection.close.assert_called_once()
+
+    def test_established_stream_loss_preserves_hour_and_survives_cleanup_restart(self):
+        now = time.time()
+        self.monitor.store.add(self.device_id, 'device_log', {'message':'prior controller evidence'}, now-3590)
+        connection = MagicMock()
+        connection.recv.side_effect = [b'2020-01-01T00:00:00+00:00 host info tail\n', b'']
+        self.reader.connections[self.device_id] = {'pin':'a'*64}
+        with patch('control4logs.open_connection', return_value=(connection, 'a'*64)), patch.object(self.monitor.stop, 'wait', return_value=True):
+            self.reader.stream(self.device_id, PATHS[0], 0)
+        incident = self.monitor.store.incidents()[0]
+        self.assertEqual(incident['trigger'], 'management')
+        self.monitor.store.prune(now+7200)
+        self.assertEqual(self.monitor.store.records(), [])
+        self.monitor.store.close()
+        self.monitor = Monitor(self.cfg, self.monitor.devices, self.path)
+        preserved = self.monitor.store.export(incident['id'])
+        self.assertTrue(any(r['payload'].get('message')=='prior controller evidence' for r in preserved['records']))
+        # Recovery after a lengthy outage starts a new capture window.
+        self.monitor.store.recover(self.device_id, now+7200, trigger='management')
+        self.monitor.store.add(self.device_id, 'device_log', {'message':'after reconnection'}, now+7201)
+        self.assertTrue(any(r['payload'].get('message')=='after reconnection' for r in self.monitor.store.export(incident['id'])['records']))
+
+    def test_missing_initial_log_does_not_create_false_offline_incident(self):
+        connection = MagicMock()
+        connection.recv.return_value = b'ERROR\n'
+        self.reader.connections[self.device_id] = {'pin':'a'*64}
+        with patch('control4logs.open_connection', return_value=(connection, 'a'*64)), patch.object(self.monitor.stop, 'wait', return_value=True):
+            self.reader.stream(self.device_id, PATHS[0], 0)
+        self.assertEqual(self.monitor.store.incidents(), [])
+
+    def test_multiple_failed_streams_group_until_failed_streams_recover(self):
+        self.reader.stream_failed(self.device_id, PATHS[0])
+        self.reader.stream_failed(self.device_id, PATHS[1])
+        self.reader.stream_failed(self.device_id, PATHS[0])
+        self.assertEqual(len(self.monitor.store.incidents()), 1)
+        self.reader.stream_recovered(self.device_id, PATHS[0])
+        self.assertIsNone(self.monitor.store.incidents()[0]['recovered_at'])
+        self.reader.stream_recovered(self.device_id, PATHS[1])
+        self.assertIsNotNone(self.monitor.store.incidents()[0]['recovered_at'])
