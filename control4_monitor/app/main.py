@@ -461,7 +461,7 @@ def make_handler(monitor, supervisor_mode=True):
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
-                self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'self'")
+                self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'self'")
                 if download:
                     self.send_header("Content-Disposition", 'attachment; filename="control4-monitor-evidence.json"')
                 self.end_headers()

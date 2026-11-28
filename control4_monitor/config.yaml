@@ -1,5 +1,5 @@
 name: Control4 Monitor
-version: "0.2.0"
+version: "0.2.1"
 slug: control4_monitor
 description: Controller and touchscreen monitoring with a rolling log buffer and saved incidents
 url: https://github.com/OneScuzzie2k/control4-monitor

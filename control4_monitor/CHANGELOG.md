@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Allow the locally served dashboard script through the content security policy.
+
 ## 0.2.0
 
 - Add, edit and remove devices directly in the monitor dashboard, without YAML or restart.

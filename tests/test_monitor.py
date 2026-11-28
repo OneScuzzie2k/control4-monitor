@@ -168,6 +168,7 @@ class WebTests(unittest.TestCase):
     def test_dashboard_api_and_evidence_download(self):
         with urllib.request.urlopen(self.url) as r:
             self.assertIn(b"Control4 Monitor", r.read())
+            self.assertIn("script-src 'self'", r.headers['Content-Security-Policy'])
         with urllib.request.urlopen(self.url + "/ui.js") as r:
             self.assertIn(b"editDevice", r.read())
         self.m.store.add("test", "syslog", {"message": "<script>untrusted</script>"})
