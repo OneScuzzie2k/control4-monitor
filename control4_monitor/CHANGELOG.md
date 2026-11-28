@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0
+
+- Add local HA webhook notifications after controller outage evidence is committed.
+- Exclude screens, historical incidents, manual captures and ordinary log-error
+  captures from mobile outage alerts.
+- Group related outage alerts per controller, retry failed HA handoffs, and
+  retain successful handoff state across restarts.
+- Add a notification settings form and a clearly labelled test alert.
+
 ## 0.6.1
 
 - Preserve the preceding hour when an established Control4 log stream disconnects,

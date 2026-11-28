@@ -1,7 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const time = ts => ts ? new Date(ts * 1000).toLocaleString() : 'Never';
-let paused = false, refreshing = false, names = {}, devices = [], editing = null, removing = null, detailId = null, deviceStatus = [];
+let paused = false, refreshing = false, names = {}, devices = [], editing = null, removing = null, detailId = null, deviceStatus = [], notificationStatus = {};
 function el(tag, text, cls) {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
@@ -70,6 +70,7 @@ async function refresh() {
     ]);
     devices = config.devices;
     deviceStatus = status.devices;
+    notificationStatus = status.notifications || {};
     names = Object.fromEntries(devices.map(d => [d.id, d.name]));
     $('service').textContent = `Buffer: ${status.retention_minutes} minutes · Syslog: ${status.syslog} · MQTT: ${status.mqtt} · Last check: ${time(status.last_cycle)}`;
     $('statTotal').textContent = status.devices.length;
@@ -227,3 +228,28 @@ for (const [id, action] of [['connectControl4Logs', 'connect'], ['disconnectCont
     finally { $(id).disabled = false; }
   });
 }
+$('notificationSettings').addEventListener('click', () => {
+  $('notificationEnabled').checked = !!notificationStatus.enabled;
+  $('notificationUrl').value = '';
+  $('notificationState').textContent = notificationStatus.state || 'Disabled';
+  $('notificationError').textContent = ''; $('notificationDialog').showModal();
+});
+$('closeNotifications').addEventListener('click', () => $('notificationDialog').close());
+$('notificationDialog').addEventListener('close', () => $('notificationUrl').value = '');
+$('notificationForm').addEventListener('submit', async event => {
+  event.preventDefault(); $('saveNotifications').disabled = true;
+  try {
+    const result = await request('api/notifications', {action:'configure', enabled:$('notificationEnabled').checked, url:$('notificationUrl').value.trim()});
+    $('notificationUrl').value = ''; $('notificationState').textContent = result.state;
+    $('notificationError').textContent = ''; await refresh();
+  } catch (error) { $('notificationError').textContent = error.message; }
+  finally { $('saveNotifications').disabled = false; }
+});
+$('testNotifications').addEventListener('click', async () => {
+  $('testNotifications').disabled = true;
+  try {
+    const result = await request('api/notifications', {action:'test'});
+    $('notificationState').textContent = result.state; $('notificationError').textContent = '';
+  } catch (error) { $('notificationError').textContent = error.message; }
+  finally { $('testNotifications').disabled = false; }
+});

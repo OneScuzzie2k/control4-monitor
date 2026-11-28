@@ -4,7 +4,7 @@ A Home Assistant add-on for watching Control4 controllers and touchscreens and
 preserving evidence when something drops out. Configure your own device IPs in
 Home Assistant. This repository contains generic code only.
 
-**Experimental v0.6.1.** Network monitoring, Control4 management log streams,
+**Experimental v0.7.0.** Network monitoring, Control4 management log streams,
 syslog receiving and optional SFTP collection are implemented. CPU/memory statistics and direct Zigbee status are
 not measured. Network monitoring requires no Control4 credentials; SFTP requires
 a valid account, readable log files and an available SFTP subsystem.
@@ -129,6 +129,33 @@ only marked recovered after healthy observations; a restart does not imply recov
 **Healthy IP checks do not prove Director, Zigbee, a remote or a touchscreen UI
 is functioning.** For that symptom, press **Save incident** on the relevant device
 before restarting it, and obtain Control4 diagnostics if available.
+
+## Mobile outage notifications
+
+Create a HA automation with a POST webhook trigger (`local_only: true`) and a
+single `notify.mobile_app_<your_phone>` action. Use `trigger.json.message` as
+the message, a controller-specific notification tag, and a relative URL opening
+this add-on. The automation determines the recipient; choose the individual
+phone service rather than a group or all-device notification action.
+
+In the add-on's **Notifications** form, enable alerts and enter the local HA
+webhook URL. Only local IP addresses/localhost and `/api/webhook/<id>` paths are
+accepted. Save, then use **Send test alert** and verify it on the chosen phone.
+The URL remains in private add-on data, outside status and evidence exports.
+
+Events are handed to HA only after a new controller network/management incident
+and its evidence have been committed. Screens, manual captures, ordinary error
+log incidents and incidents predating notification enablement are excluded.
+Related incidents within two minutes are grouped per controller. Failed handoffs
+retry after 30 seconds, including after restart. Successful handoff state persists.
+HA accepting a webhook does not prove the automation or phone delivered it;
+check HA traces and phone permissions. A crash after handoff but before local
+state is saved can repeat an alert; notification tags can replace duplicates.
+
+Payload fields: `event` (`controller_incident_saved` or `test`), `device_id`,
+`name`, `incident_id`, `message`; outage events also include `trigger` and
+`reason`. No raw log contents are sent. The test message does not create a fake
+controller incident. MQTT is not required for this notification path.
 
 ## Collecting device logs
 

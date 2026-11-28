@@ -21,6 +21,7 @@ from core import Health, Store, load_options
 from discovery import discover
 from logreader import LogReader
 from control4logs import Control4Logs
+from notifications import Notifications
 
 
 def device_options(device):
@@ -102,6 +103,7 @@ class Monitor:
         self.discovery_lock = threading.Lock()
         self.log_reader = LogReader(self, data_dir)
         self.control4_logs = Control4Logs(self, data_dir)
+        self.notifications = Notifications(self, data_dir)
 
     def device_config(self):
         with self.lock:
@@ -156,6 +158,7 @@ class Monitor:
                         last_cycle=self.last_cycle, dropped_logs=self.dropped_logs,
                         retention_minutes=self.cfg["retention_minutes"],
                         interval_seconds=self.cfg["interval_seconds"],
+                        notifications=self.notifications.status(),
                         notice="Reachability and TCP checks do not measure Zigbee or prove Director is functioning.")
 
     async def sample(self, device):
@@ -389,7 +392,7 @@ def make_handler(monitor, supervisor_mode=True):
                 return
             # A cross-origin page cannot send this header without a CORS preflight.
             if self.headers.get("X-Control4-Monitor") != "1" or self.path not in (
-                    "/api/capture", "/api/devices", "/api/discover", "/api/log-connection", "/api/control4-logs"):
+                    "/api/capture", "/api/devices", "/api/discover", "/api/log-connection", "/api/control4-logs", "/api/notifications"):
                 self.send_error(403)
                 return
             try:
@@ -399,6 +402,15 @@ def make_handler(monitor, supervisor_mode=True):
                 payload = json.loads(self.rfile.read(length))
                 if not isinstance(payload, dict):
                     raise ValueError("Expected a JSON object")
+                if self.path == "/api/notifications":
+                    try:
+                        value = monitor.notifications.test() if payload.get('action') == 'test' else monitor.notifications.configure(payload)
+                        self.json_response(value)
+                    except ValueError as error:
+                        self.json_response({'error': str(error)}, 400)
+                    except Exception:
+                        self.json_response({'error': 'Could not hand the event to HA. Check the webhook URL and automation.'}, 400)
+                    return
                 if self.path == "/api/control4-logs":
                     try:
                         self.json_response(monitor.control4_logs.configure(payload))
@@ -510,7 +522,8 @@ def main():
                                 make_handler(monitor, supervisor_mode))
     workers = [threading.Thread(target=server.serve_forever, daemon=True),
                threading.Thread(target=monitor.log_reader.worker, daemon=True),
-               threading.Thread(target=monitor.control4_logs.worker, daemon=True)]
+               threading.Thread(target=monitor.control4_logs.worker, daemon=True),
+               threading.Thread(target=monitor.notifications.worker, daemon=True)]
     if cfg["syslog_enabled"]:
         workers.append(threading.Thread(target=monitor.syslog_worker, daemon=True))
     if cfg["mqtt_enabled"]:

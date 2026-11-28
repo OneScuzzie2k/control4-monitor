@@ -33,3 +33,9 @@ backups. SFTP polls every 30 seconds, backs off five minutes after failures, and
 reads bounded tails. It may miss rotation between polls or high-volume output.
 
 See the [full configuration and retention guide](https://github.com/OneScuzzie2k/control4-monitor#configuration).
+
+For mobile outage alerts, create a local HA webhook automation targeting your
+individual phone's `notify.mobile_app_...` action. Configure its webhook URL under
+**Notifications** in the monitor and send a test alert. Outage events are sent only
+after incident evidence is saved; related controller events within two minutes
+are grouped. HA and the phone handle actual notification delivery.
