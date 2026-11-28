@@ -4,7 +4,7 @@ A Home Assistant add-on for watching Control4 controllers and touchscreens and
 preserving evidence when something drops out. Configure your own device IPs in
 Home Assistant. This repository contains generic code only.
 
-**Experimental v0.3.0.** Network monitoring and a syslog receiver are implemented.
+**Experimental v0.4.0.** Network monitoring and a syslog receiver are implemented.
 Automatic retrieval of internal Control4 logs, CPU/memory statistics and Zigbee
 status is **not** implemented. No Control4 credentials are required.
 

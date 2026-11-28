@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Compact, grouped controller and touchscreen cards with equal-width actions aligned at the bottom.
+- Separate Devices, Incidents and Evidence views; move detailed checks and management into a device panel.
+- Add an at-a-glance summary and a dismissible discovery results list.
+- Report the measured ICMP round-trip time without process startup overhead.
+
 ## 0.3.0
 
 - Run on the HA host network so Control4 multicast discovery can receive LAN replies.

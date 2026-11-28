@@ -35,9 +35,13 @@ async def ping(host, timeout):
         # Targets have already been validated as numeric IP addresses.
         proc = await asyncio.create_subprocess_exec(
             "ping", "-n", "-c", "1", "-W", str(timeout), host,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        code = await asyncio.wait_for(proc.wait(), timeout + 1)
-        return {"ok": code == 0, "ms": round((time.monotonic() - started) * 1000, 1),
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        output, _ = await asyncio.wait_for(proc.communicate(), timeout + 1)
+        code = proc.returncode
+        measured = re.search(rb"time[=<]([\d.]+)\s*ms", output)
+        # Subprocess startup/scheduling time is not network round-trip latency.
+        latency = float(measured[1]) if code == 0 and measured else None
+        return {"ok": code == 0, "ms": latency,
                 "error": None if code == 0 else "no_echo_reply"}
     except FileNotFoundError:
         return {"ok": False, "ms": None, "error": "ping_not_installed"}
@@ -145,6 +149,7 @@ class Monitor:
                         syslog=self.syslog_state, started_at=self.started_at,
                         last_cycle=self.last_cycle, dropped_logs=self.dropped_logs,
                         retention_minutes=self.cfg["retention_minutes"],
+                        interval_seconds=self.cfg["interval_seconds"],
                         notice="Reachability and TCP checks do not measure Zigbee or prove Director is functioning.")
 
     async def sample(self, device):

@@ -1,7 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const time = ts => ts ? new Date(ts * 1000).toLocaleString() : 'Never';
-let paused = false, refreshing = false, names = {}, devices = [], editing = null, removing = null;
+let paused = false, refreshing = false, names = {}, devices = [], editing = null, removing = null, detailId = null, deviceStatus = [];
 function el(tag, text, cls) {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
@@ -23,6 +23,7 @@ function button(text, action, cls = 'secondary') {
   const node = el('button', text, cls); node.addEventListener('click', action); return node;
 }
 function editDevice(device = null) {
+  if ($('detailDialog').open) $('detailDialog').close();
   editing = device?.id || null;
   $('deviceDialogTitle').textContent = editing ? 'Edit device' : 'Add device';
   $('deviceName').value = device?.name || '';
@@ -32,6 +33,23 @@ function editDevice(device = null) {
   $('devicePing').checked = device?.ping ?? true;
   $('deviceError').textContent = '';
   $('deviceDialog').showModal();
+}
+function showDetails(id) {
+  detailId = id;
+  renderDetails();
+  if (!$('detailDialog').open) $('detailDialog').showModal();
+}
+function renderDetails() {
+  const d = deviceStatus.find(item => item.id === detailId);
+  if (!d) { if ($('detailDialog').open) $('detailDialog').close(); return; }
+  $('detailTitle').textContent = d.name;
+  $('detailAddress').textContent = `${d.host} · ${d.kind === 'screen' ? 'Touchscreen' : d.kind === 'network' ? 'Network reference' : 'Controller'}`;
+  $('detailStatus').replaceChildren(el('span', d.state, 'badge ' + d.state));
+  $('detailData').replaceChildren();
+  pair($('detailData'), 'Last check', time(d.last_sample));
+  pair($('detailData'), 'Last device log', d.last_syslog ? time(d.last_syslog) : 'No logs received');
+  if (d.checks?.ping) pair($('detailData'), 'Ping', d.checks.ping.ok ? d.checks.ping.ms + ' ms' : d.checks.ping.error);
+  for (const [port, result] of Object.entries(d.checks?.tcp || {})) pair($('detailData'), 'TCP ' + port, result.ok ? `Open (${result.ms} ms)` : result.error);
 }
 async function saveIncident(id) {
   try { await request('api/capture', {device: id}); await refresh(); }
@@ -45,33 +63,49 @@ async function refresh() {
       request('api/status'), request('api/devices'), request('api/incidents')
     ]);
     devices = config.devices;
+    deviceStatus = status.devices;
     names = Object.fromEntries(devices.map(d => [d.id, d.name]));
     $('service').textContent = `Buffer: ${status.retention_minutes} minutes · Syslog: ${status.syslog} · MQTT: ${status.mqtt} · Last check: ${time(status.last_cycle)}`;
-    $('deviceHeading').textContent = `Monitored devices (${status.devices.length})`;
-    $('healthSummary').textContent = `${status.devices.filter(d => d.state === 'healthy').length} healthy · ${status.devices.filter(d => ['degraded','unreachable'].includes(d.state)).length} with connection problems`;
+    $('statTotal').textContent = status.devices.length;
+    $('statHealthy').textContent = status.devices.filter(d => d.state === 'healthy').length;
+    $('statProblems').textContent = status.devices.filter(d => ['degraded','unreachable'].includes(d.state)).length;
+    $('statIncidents').textContent = incidents.length;
+    $('deviceHeading').textContent = 'Your devices';
+    $('healthSummary').textContent = `Checking every ${status.interval_seconds} seconds`;
+    $('lastUpdated').textContent = 'Last check ' + time(status.last_cycle);
     $('devices').replaceChildren();
-    if (!status.devices.length) $('devices').append(el('p', 'Use “Find devices” or “Add device” to get started.', 'muted'));
-    for (const d of status.devices) {
-      const card = el('article', undefined, 'card');
-      card.append(el('h3', d.name), el('small', `${d.host} · ${d.kind}`), el('br'), el('span', d.state, 'badge ' + d.state));
-      const dl = el('dl');
-      pair(dl, 'Last check', time(d.last_sample)); pair(dl, 'Last device log', time(d.last_syslog));
-      if (d.checks?.ping) pair(dl, 'Ping', d.checks.ping.ok ? d.checks.ping.ms + ' ms' : d.checks.ping.error);
-      for (const [port, result] of Object.entries(d.checks?.tcp || {})) pair(dl, 'TCP ' + port, result.ok ? `Open (${result.ms} ms)` : result.error);
-      card.append(dl);
-      const actions = el('div', undefined, 'actions');
-      actions.append(button('Save incident', () => saveIncident(d.id)), button('Edit', () => editDevice(devices.find(x => x.id === d.id))), button('Remove', () => {
-        removing = d.id; $('removeText').textContent = `Stop monitoring ${d.name}?`; $('removeDialog').showModal();
-      }, 'secondary danger'));
-      card.append(actions); $('devices').append(card);
+    if (!status.devices.length) $('devices').append(el('p', 'Use “Find devices” or “Add device” to get started.', 'empty-state'));
+    for (const [kind, label] of [['controller', 'Controllers'], ['screen', 'Touchscreens'], ['network', 'Network references']]) {
+      const groupDevices = status.devices.filter(d => d.kind === kind);
+      if (!groupDevices.length) continue;
+      const group = el('section', undefined, 'device-group');
+      group.append(el('h3', `${label} · ${groupDevices.length}`, 'group-title'));
+      const grid = el('div', undefined, 'device-grid');
+      for (const d of groupDevices) {
+        const card = el('article', undefined, 'device-card');
+        const top = el('div', undefined, 'device-top'), title = el('div');
+        title.append(el('h3', d.name, 'device-title'), el('span', d.host, 'device-address'));
+        top.append(title, el('span', d.state, 'badge ' + d.state));
+        const metrics = el('div', undefined, 'compact-metrics');
+        const latency = el('div'), services = el('div');
+        latency.append(el('span', 'PING', 'metric-label'), el('span', d.checks?.ping ? (d.checks.ping.ok ? d.checks.ping.ms + ' ms' : 'No reply') : '—', 'metric-value'));
+        const checks = Object.values(d.checks?.tcp || {});
+        services.append(el('span', 'SERVICE CHECKS', 'metric-label'), el('span', checks.length ? `${checks.filter(c => c.ok).length} / ${checks.length} open` : 'Ping only', 'metric-value'));
+        metrics.append(latency, services);
+        const actions = el('div', undefined, 'card-actions');
+        actions.append(button('View details', () => showDetails(d.id)), button('Save incident', () => saveIncident(d.id)));
+        card.append(top, metrics, actions); grid.append(card);
+      }
+      group.append(grid); $('devices').append(group);
     }
+    if ($('detailDialog').open) renderDetails();
     const selected = $('filter').value;
     $('filter').replaceChildren(el('option', 'All devices'));
     $('filter').firstChild.value = '';
     for (const d of devices) { const option = el('option', d.name); option.value = d.id; $('filter').append(option); }
     if (devices.some(d => d.id === selected)) $('filter').value = selected;
     $('incidents').replaceChildren();
-    if (!incidents.length) $('incidents').append(el('p', 'No incidents recorded.', 'muted'));
+    if (!incidents.length) $('incidents').append(el('p', 'No incidents recorded. Confirmed connection failures will appear here automatically.', 'empty-state'));
     for (const incident of incidents) {
       const row = el('div', undefined, 'card'); row.style.marginBottom = '10px';
       const outcome = incident.trigger === 'manual' ? 'Manual capture' : incident.trigger === 'syslog' ? 'Error log capture' : incident.recovered_at ? 'Recovered ' + time(incident.recovered_at) : 'Recovery not yet observed';
@@ -116,7 +150,7 @@ $('discover').addEventListener('click', async () => {
     const result = await request('api/discover', {});
     $('discoveryNotice').textContent = `${result.devices.length} devices found. ${result.notice}`;
     for (const d of result.devices) {
-      const row = el('div', undefined, 'card'); row.append(el('strong', d.model || d.name), el('p', `${d.host} · ${d.kind} · ${d.name}`));
+      const row = el('div', undefined, 'discovery-row'), information = el('div'); information.append(el('strong', d.model || d.name), el('p', `${d.host} · ${d.kind} · ${d.name}`)); row.append(information);
       if (d.already_added) row.append(el('small', 'Already monitored'));
       else row.append(button('Add this device', () => editDevice(d)));
       $('discoveryResults').append(row);
@@ -127,3 +161,15 @@ $('discover').addEventListener('click', async () => {
 $('filter').addEventListener('change', refresh);
 $('pause').addEventListener('click', () => { paused = !paused; $('pause').textContent = paused ? 'Resume updates' : 'Pause updates'; if (!paused) refresh(); });
 refresh(); setInterval(refresh, 10000);
+$('closeDiscovery').addEventListener('click', () => $('discoveryPanel').hidden = true);
+$('closeDetail').addEventListener('click', () => $('detailDialog').close());
+$('detailEdit').addEventListener('click', () => editDevice(devices.find(d => d.id === detailId)));
+$('detailCapture').addEventListener('click', () => saveIncident(detailId));
+$('detailRemove').addEventListener('click', () => {
+  removing = detailId; $('removeText').textContent = `Stop monitoring ${names[detailId] || 'this device'}?`;
+  $('detailDialog').close(); $('removeDialog').showModal();
+});
+for (const tab of document.querySelectorAll('.tab')) tab.addEventListener('click', () => {
+  for (const panel of document.querySelectorAll('.view-panel')) panel.hidden = panel.id !== tab.dataset.panel;
+  for (const item of document.querySelectorAll('.tab')) item.classList.toggle('active', item === tab);
+});
