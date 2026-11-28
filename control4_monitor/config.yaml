@@ -1,5 +1,5 @@
 name: Control4 Monitor
-version: "0.2.1"
+version: "0.3.0"
 slug: control4_monitor
 description: Controller and touchscreen monitoring with a rolling log buffer and saved incidents
 url: https://github.com/OneScuzzie2k/control4-monitor
@@ -12,14 +12,11 @@ init: true
 stage: experimental
 ingress: true
 ingress_port: 8099
+host_network: true
 panel_icon: mdi:monitor-eye
 panel_title: Control4 Monitor
 services:
   - mqtt:want
-ports:
-  5514/udp: 5514
-ports_description:
-  5514/udp: Optional syslog receiver; only configured source IPs are accepted
 options:
   devices: []
   interval_seconds: 10

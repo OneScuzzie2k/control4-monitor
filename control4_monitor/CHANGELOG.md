@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- Run on the HA host network so Control4 multicast discovery can receive LAN replies.
+- Keep dashboard access restricted to the Home Assistant ingress gateway.
+- Syslog now listens directly on the HA host's UDP 5514; custom port mappings no longer apply.
+
 ## 0.2.1
 
 - Allow the locally served dashboard script through the content security policy.

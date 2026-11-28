@@ -4,7 +4,7 @@ A Home Assistant add-on for watching Control4 controllers and touchscreens and
 preserving evidence when something drops out. Configure your own device IPs in
 Home Assistant. This repository contains generic code only.
 
-**Experimental v0.2.0.** Network monitoring and a syslog receiver are implemented.
+**Experimental v0.3.0.** Network monitoring and a syslog receiver are implemented.
 Automatic retrieval of internal Control4 logs, CPU/memory statistics and Zigbee
 status is **not** implemented. No Control4 credentials are required.
 
@@ -56,7 +56,7 @@ monitoring it while keeping existing evidence and saved incidents.
 **Find devices** sends Control4 SDDP discovery on the local network and to configured
 IPv4 targets. Results include responding controller/screen IPs, hostnames and
 models where advertised. It does not add devices until you review and save them.
-VLAN or container multicast filtering may prevent discovery; manual entry remains
+VLAN or multicast filtering may prevent discovery; manual entry remains
 available. The search does not log in, retrieve internal logs or scan an IP range.
 
 Updating from v0.1.0 carries forward the existing device list. Once the dashboard
@@ -144,9 +144,10 @@ collect internal logs using Composer/System Manager separately. Do not assume al
 Director or Zigbee log messages are being captured just because probes work.
 
 For a source with supported syslog forwarding, set the destination to your HA
-machine's LAN IP and UDP port **5514**. Sources limited to port 514 can use a host
-port mapping of 514 → container 5514 in the add-on Network settings, if that port is
-free. A relay can alter source addresses; this release only accepts configured
+machine's LAN IP and UDP port **5514**. The add-on uses host networking for LAN
+discovery; port 5514 must be free on the host and custom container port mappings
+do not apply. Sources limited to port 514 need a separately configured relay.
+A relay can alter source addresses; this release only accepts configured
 source IPs, so direct forwarding is preferred. IPv6 receiving also depends on the
 HA host/container network supporting it.
 
@@ -213,8 +214,10 @@ For local development, set `OPTIONS_PATH` to an untracked JSON configuration and
 `python control4_monitor/app/main.py`. Without `SUPERVISOR_TOKEN`, the web interface
 binds to loopback only on port 8099. Ping uses Linux iputils and must be tested in
 Linux/the container. Syslog defaults to UDP 5514; disable it when not needed.
-In HA, access is through ingress only; no public web port is exposed. Requests
-from peers other than the ingress gateway are rejected.
+In HA, the app uses the host network for discovery, binding HTTP 8099 and syslog
+UDP 5514. Dashboard requests from peers other than the HA ingress gateway are
+rejected. Do not forward these ports to the internet. Another service using either
+port will need to be resolved before starting this app.
 
 CI tests the health logic, evidence retention, outage/recovery, real TCP probes,
 Linux ICMP, HTTP endpoints and ingress restriction, and builds/smoke-tests the
