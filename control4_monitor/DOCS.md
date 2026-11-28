@@ -1,9 +1,11 @@
 # Control4 Monitor setup
 
-1. Add each controller and touchscreen in the **Configuration** tab using its
-   name, numeric IP and role. Enable ping; leave `tcp_ports` empty initially.
-2. Start the add-on and open its web interface. Confirm that the device checks
-   settle to healthy. Add a router or reliable wired device as a network reference.
+1. Start the add-on and open **Control4 Monitor** from the sidebar.
+2. Click **Find devices**, then review a discovered device and click **Add this
+   device**. Alternatively use **Add device** to enter its name, IP and type.
+   **Edit** and **Remove** are available on each device card; no YAML is needed.
+   Changes take effect without restarting. Existing settings are carried forward
+   when updating from v0.1.0.
 3. Add only verified TCP service ports to detect partial service outages.
 4. If supported by your device, forward syslog to the HA machine's IP, UDP 5514.
    Confirm **Last device log** changes; otherwise internal logs are not arriving.

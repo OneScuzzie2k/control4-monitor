@@ -168,6 +168,8 @@ class WebTests(unittest.TestCase):
     def test_dashboard_api_and_evidence_download(self):
         with urllib.request.urlopen(self.url) as r:
             self.assertIn(b"Control4 Monitor", r.read())
+        with urllib.request.urlopen(self.url + "/ui.js") as r:
+            self.assertIn(b"editDevice", r.read())
         self.m.store.add("test", "syslog", {"message": "<script>untrusted</script>"})
         with urllib.request.urlopen(self.url + "/api/export") as r:
             data = json.load(r)
@@ -201,6 +203,21 @@ class WebTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as error:
             urllib.request.urlopen(urllib.request.Request(self.url + "/api/capture", data=data))
         self.assertEqual(error.exception.code, 403)
+
+    def test_device_api_and_discovery_preview(self):
+        payload = dict(action='add', device=dict(name='Synthetic controller', host='192.0.2.10',
+                                               kind='controller', tcp_ports='', ping=True))
+        def post(path, data):
+            req = urllib.request.Request(self.url + path, data=json.dumps(data).encode(),
+                headers={'Content-Type': 'application/json', 'X-Control4-Monitor': '1'})
+            with urllib.request.urlopen(req) as response:
+                return json.load(response)
+        self.assertEqual(len(post('/api/devices', payload)['devices']), 1)
+        with patch('main.discover', return_value={'devices': [payload['device']], 'notice': 'test', 'errors': []}):
+            self.assertTrue(post('/api/discover', {})['devices'][0]['already_added'])
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            post('/api/devices', payload)
+        self.assertEqual(error.exception.code, 400)
 
 
 class SyslogTests(unittest.TestCase):

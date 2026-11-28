@@ -5,6 +5,7 @@ __pycache__/
 .local/
 data/
 options.json
+devices.json
 *.db
 *.db-*
 *.sqlite*

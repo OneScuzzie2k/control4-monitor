@@ -18,6 +18,12 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from core import Health, Store, load_options
+from discovery import discover
+
+
+def device_options(device):
+    return dict(name=device.name, host=device.host, kind=device.kind,
+                tcp_ports=",".join(map(str, device.ports)), ping=device.ping)
 
 LOG = logging.getLogger("control4_monitor")
 
@@ -68,6 +74,10 @@ class Monitor:
     def __init__(self, cfg, devices, data_dir):
         self.cfg, self.devices = cfg, devices
         data_dir.mkdir(parents=True, exist_ok=True)
+        self.devices_path = data_dir / "devices.json"
+        if self.devices_path.exists():
+            _, devices = load_options(cfg | {"devices": json.loads(self.devices_path.read_text(encoding="utf-8"))})
+            self.devices = devices
         self.store = Store(data_dir / "monitor.db", cfg)
         self.stop = threading.Event()
         self.lock = threading.RLock()
@@ -82,6 +92,52 @@ class Monitor:
         self.last_cycle = None
         self.dropped_logs = 0
         self.mqtt_base = "control4_monitor"
+        self.device_revision = 0
+        self.discovery_lock = threading.Lock()
+
+    def device_config(self):
+        with self.lock:
+            return [device_options(d) | {"id": d.id} for d in self.devices]
+
+    def change_device(self, action, payload):
+        """Atomically persist UI-owned device list; existing evidence is retained."""
+        with self.lock:
+            current = [device_options(d) for d in self.devices]
+            device_id = payload.get("id")
+            if action in ("edit", "remove"):
+                matching = [n for n, d in enumerate(self.devices) if d.id == device_id]
+                if not matching:
+                    raise ValueError("Device no longer exists; refresh the page")
+                index = matching[0]
+                if action == "remove":
+                    current.pop(index)
+                else:
+                    current[index] = payload["device"]
+            elif action == "add":
+                current.append(payload["device"])
+            else:
+                raise ValueError("Invalid device action")
+            _, devices = load_options(self.cfg | {"devices": current})
+            temporary = self.devices_path.with_suffix(".tmp")
+            with temporary.open("w", encoding="utf-8") as stream:
+                json.dump([device_options(d) for d in devices], stream, indent=2)
+                stream.flush()
+                os.fsync(stream.fileno())
+            temporary.replace(self.devices_path)
+            previous = {d.id: d for d in self.devices}
+            new_status, new_health = {}, {}
+            for d in devices:
+                unchanged = previous.get(d.id) == d
+                new_status[d.id] = self.status[d.id] if unchanged else dict(
+                    id=d.id, name=d.name, host=d.host, kind=d.kind, state="unknown",
+                    last_sample=None, last_syslog=self.status.get(d.id, {}).get("last_syslog"),
+                    zigbee_status="not_measured")
+                new_health[d.id] = self.health[d.id] if unchanged else Health(
+                    self.cfg["failure_threshold"], self.cfg["recovery_threshold"])
+            self.devices, self.status, self.health = devices, new_status, new_health
+            self.device_revision += 1
+            self.store.add("monitor", "configuration", {"action": action, "device_count": len(devices)})
+            return self.device_config()
 
     def snapshot(self):
         with self.lock:
@@ -92,19 +148,28 @@ class Monitor:
                         notice="Reachability and TCP checks do not measure Zigbee or prove Director is functioning.")
 
     async def sample(self, device):
+        with self.lock:
+            health = self.health.get(device.id)
+        if health is None:
+            return
         tests = ([ping(device.host, self.cfg["timeout_seconds"])] if device.ping else [])
         tests += [tcp_probe(device.host, p, self.cfg["timeout_seconds"]) for p in device.ports]
         results = await asyncio.gather(*tests)
         sample = dict(ping=results[0] if device.ping else None,
                       tcp={str(p): r for p, r in zip(device.ports, results[1:] if device.ping else results)})
-        old, state = self.health[device.id].update(sample)
+        with self.lock:
+            if health is not self.health.get(device.id):
+                return  # A UI edit/remove superseded this in-flight probe.
+            old, state = health.update(sample)
         now = time.time()
         sample.update(state=state, host=device.host, name=device.name)
         self.store.add(device.id, "probe", sample, now)
         with self.lock:
+            if health is not self.health.get(device.id):
+                return
             self.status[device.id] = self.status[device.id] | dict(
                 state=state, last_sample=now, checks=sample,
-                consecutive_failures=self.health[device.id].bad)
+                consecutive_failures=health.bad)
         if old != state:
             self.store.add(device.id, "transition", {"from": old, "to": state}, now)
             if state in ("degraded", "unreachable"):
@@ -119,7 +184,9 @@ class Monitor:
         prune_at = 0
         while not self.stop.is_set():
             started = time.monotonic()
-            await asyncio.gather(*(self.sample(d) for d in self.devices))
+            with self.lock:
+                devices = list(self.devices)
+            await asyncio.gather(*(self.sample(d) for d in devices))
             self.last_cycle = time.time()
             if time.monotonic() >= prune_at:
                 self.store.prune()
@@ -134,7 +201,9 @@ class Monitor:
         if not self.mqtt or self.mqtt_state != "connected":
             return
         with self.lock:
-            state = dict(self.status[device.id])
+            state = dict(self.status.get(device.id, {}))
+        if not state:
+            return
         self.mqtt.publish(f"{self.mqtt_base}/{device.id}/state", json.dumps(state), retain=True)
 
     def mqtt_worker(self):
@@ -167,13 +236,24 @@ class Monitor:
                     client.tls_set()
                 client.will_set(f"{base}/availability", "offline", retain=True)
 
+                advertised = set()
+
                 def connected(c, userdata, flags, reason_code, properties):
                     if reason_code != 0:
                         self.mqtt_state = "connection_rejected"
                         return
                     self.mqtt_state = "connected"
                     c.publish(f"{base}/availability", "online", retain=True)
-                    for d in self.devices:
+                    with self.lock:
+                        current_devices = list(self.devices)
+                    current_ids = {d.id for d in current_devices}
+                    for removed in advertised - current_ids:
+                        for key, component in (("status", "sensor"), ("problem", "binary_sensor")):
+                            c.publish(f"homeassistant/{component}/c4mon_{instance}_{removed}/{key}/config", "", retain=True)
+                        c.publish(f"{base}/{removed}/state", "", retain=True)
+                    advertised.clear()
+                    advertised.update(current_ids)
+                    for d in current_devices:
                         common = dict(state_topic=f"{base}/{d.id}/state",
                                       availability_topic=f"{base}/availability",
                                       device=dict(identifiers=[f"c4mon_{instance}_{d.id}"], name=d.name,
@@ -197,8 +277,11 @@ class Monitor:
                 self.mqtt = client
                 client.connect(service["host"], service.get("port", 1883), keepalive=30)
                 client.loop_start()
+                revision = self.device_revision
                 while not self.stop.wait(1):
-                    pass
+                    if revision != self.device_revision and self.mqtt_state == "connected":
+                        connected(client, None, None, 0, None)
+                        revision = self.device_revision
             except Exception:
                 # Exceptions can contain service credentials; expose only a safe status.
                 self.mqtt_state = "unavailable: check MQTT service"
@@ -218,7 +301,6 @@ class Monitor:
 
     def syslog_worker(self):
         """Source-IP allowlist, bounded datagrams, and per-source rate limits."""
-        allowed = {d.host: d for d in self.devices}
         counts = defaultdict(lambda: (0, 0))
         sockets = []
         try:
@@ -243,7 +325,9 @@ class Monitor:
                 for sock in ready:
                     data, addr = sock.recvfrom(8192)
                     source = addr[0]
-                    if source not in allowed:
+                    with self.lock:
+                        device = next((d for d in self.devices if d.host == source), None)
+                    if device is None:
                         continue
                     second = int(time.monotonic())
                     prev, count = counts[source]
@@ -255,7 +339,6 @@ class Monitor:
                     text = data.decode("utf-8", errors="replace").strip()
                     # Remove control characters; HTML always uses textContent.
                     text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text)
-                    device = allowed[source]
                     now = time.time()
                     self.store.add(device.id, "syslog", {"source": source, "message": text,
                                                         "possibly_truncated": len(data) == 8192}, now)
@@ -265,7 +348,8 @@ class Monitor:
                             "Error-level syslog received; inspect captured messages",
                             now, trigger="syslog")
                     with self.lock:
-                        self.status[device.id] = self.status[device.id] | {"last_syslog": now}
+                        if device.id in self.status:
+                            self.status[device.id] = self.status[device.id] | {"last_syslog": now}
         except Exception:
             self.syslog_state = "receiver_failed"
             LOG.exception("Syslog receiver stopped")
@@ -279,33 +363,60 @@ def make_handler(monitor, supervisor_mode=True):
         def log_message(self, fmt, *args):
             pass
 
+        def json_response(self, value, status=200):
+            body = json.dumps(value).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_POST(self):
             if supervisor_mode and self.client_address[0] != "172.30.32.2":
                 self.send_error(403)
                 return
             # A cross-origin page cannot send this header without a CORS preflight.
-            if self.headers.get("X-Control4-Monitor") != "1" or self.path != "/api/capture":
+            if self.headers.get("X-Control4-Monitor") != "1" or self.path not in (
+                    "/api/capture", "/api/devices", "/api/discover"):
                 self.send_error(403)
                 return
             try:
                 length = int(self.headers.get("Content-Length", "0"))
-                if not 0 < length <= 1024:
+                if not 0 < length <= 4096:
                     raise ValueError("Invalid request length")
                 payload = json.loads(self.rfile.read(length))
+                if not isinstance(payload, dict):
+                    raise ValueError("Expected a JSON object")
+                if self.path == "/api/devices":
+                    self.json_response({"devices": monitor.change_device(payload.get("action"), payload)})
+                    return
+                if self.path == "/api/discover":
+                    if not monitor.discovery_lock.acquire(blocking=False):
+                        self.json_response({"error": "A discovery search is already running"}, 409)
+                        return
+                    try:
+                        with monitor.lock:
+                            seeds = [d.host for d in monitor.devices]
+                        result = discover(seeds)
+                        current = {d["host"] for d in monitor.device_config()}
+                        for device in result["devices"]:
+                            device["already_added"] = device["host"] in current
+                        self.json_response(result)
+                    finally:
+                        monitor.discovery_lock.release()
+                    return
                 device_id = payload["device"]
                 if device_id not in monitor.status:
                     raise ValueError("Unknown device")
                 incident = monitor.store.incident(device_id,
                     "Manual capture: device malfunction reported", manual=True)
-                body = json.dumps({"incident": incident}).encode()
-                self.send_response(201)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-            except (ValueError, KeyError, TypeError):
-                self.send_error(400)
+                self.json_response({"incident": incident}, 201)
+            except (ValueError, KeyError, TypeError, AttributeError) as error:
+                self.json_response({"error": str(error)}, 400)
+            except OSError:
+                LOG.exception("Unable to save settings or run discovery")
+                self.json_response({"error": "Unable to save settings or run discovery; check the add-on log"}, 500)
 
         def do_GET(self):
             # HA ingress connects from its fixed gateway address. Never trust a
@@ -320,8 +431,14 @@ def make_handler(monitor, supervisor_mode=True):
                 if path.path in ("/", "/index.html"):
                     body = Path(__file__).with_name("index.html").read_bytes()
                     content_type = "text/html; charset=utf-8"
+                elif path.path == "/ui.js":
+                    body = Path(__file__).with_name("ui.js").read_bytes()
+                    content_type = "text/javascript; charset=utf-8"
                 elif path.path == "/api/status":
                     body = json.dumps(monitor.snapshot()).encode()
+                    content_type = "application/json"
+                elif path.path == "/api/devices":
+                    body = json.dumps({"devices": monitor.device_config()}).encode()
                     content_type = "application/json"
                 elif path.path == "/api/records":
                     body = json.dumps(monitor.store.records(query.get("device", [None])[0])).encode()

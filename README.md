@@ -4,12 +4,15 @@ A Home Assistant add-on for watching Control4 controllers and touchscreens and
 preserving evidence when something drops out. Configure your own device IPs in
 Home Assistant. This repository contains generic code only.
 
-**Experimental v0.1.0.** Network monitoring and a syslog receiver are implemented.
+**Experimental v0.2.0.** Network monitoring and a syslog receiver are implemented.
 Automatic retrieval of internal Control4 logs, CPU/memory statistics and Zigbee
 status is **not** implemented. No Control4 credentials are required.
 
 ## Features
 
+- Add, edit and remove devices in the dashboard. No YAML required.
+- Find Control4 controllers and screens through local SDDP discovery, and review
+  results before adding them. Device names/rooms can be changed in the form.
 - Configurable ICMP checks and optional TCP service checks for each device.
 - Dashboard inside Home Assistant, with response times and last received log time.
 - A rolling 60-minute buffer of probe results, transitions and received syslog.
@@ -34,8 +37,8 @@ In **Settings → Add-ons → Add-on store → ⋮ → Repositories**, add:
 https://github.com/OneScuzzie2k/control4-monitor
 ```
 
-Install **Control4 Monitor**, open **Configuration**, and add your device IPs.
-Start the add-on, enable **Start on boot**, then open its web interface.
+Install **Control4 Monitor**, enable **Start on boot**, and start it. Open its
+web interface, click **Find devices** or **Add device**, and review/save each device.
 Supervisor builds the container locally on amd64 or aarch64. The first installation
 requires internet access for the Python base image and package downloads.
 
@@ -45,7 +48,27 @@ include the add-on in your HA backups. The app does not install its own updates.
 
 ## Configuration
 
-The initial device list is deliberately empty. Add one entry per controller,
+Use **Add device** in the dashboard for the name/room, IP, device type, optional
+service ports and ping setting. **Edit** and **Remove** are on each device card.
+Changes take effect without a restart and remain local. Removing a device stops
+monitoring it while keeping existing evidence and saved incidents.
+
+**Find devices** sends Control4 SDDP discovery on the local network and to configured
+IPv4 targets. Results include responding controller/screen IPs, hostnames and
+models where advertised. It does not add devices until you review and save them.
+VLAN or container multicast filtering may prevent discovery; manual entry remains
+available. The search does not log in, retrieve internal logs or scan an IP range.
+
+Updating from v0.1.0 carries forward the existing device list. Once the dashboard
+has been used to save a change, its local `/data/devices.json` list takes precedence
+over the initial `devices` option in HA's advanced Configuration tab. Other options
+such as retention still come from the HA Configuration tab. Back up the add-on's
+data to preserve both device settings and evidence.
+
+### Advanced initial options (optional)
+
+For advanced users, HA's configuration form can also seed the initial list. The
+default is deliberately empty. Add one entry per controller,
 touchscreen and optional router/switch reference device. **These example IPs are
 documentation placeholders; replace them with your actual addresses.**
 
@@ -78,10 +101,10 @@ mqtt_enabled: true
 syslog_enabled: true
 ```
 
-Use reserved/static numeric IPs. IPv4 and IPv6 targets are accepted. Device names
-and roles are user-supplied; entering an IP starts checks but does not automatically
-identify the hardware, retrieve its configuration, or discover all other devices.
-Add all controllers and screens individually.
+Use reserved/static numeric IPs. IPv4 and IPv6 targets are accepted for monitoring;
+discovery currently uses IPv4. Device names and roles can be edited in the form.
+Entering an IP starts checks but does not retrieve the controller's configuration
+or internal logs. Use **Find devices** to discover responding hardware separately.
 
 `tcp_ports` is a quoted comma-separated string such as `"443,5021"`. Start empty,
 then add only ports you have verified should accept connections on that particular
