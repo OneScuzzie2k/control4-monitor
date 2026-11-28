@@ -1,0 +1,20 @@
+name: Test and build
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: sudo apt-get update && sudo apt-get install -y iputils-ping
+      - run: python -m unittest discover -s tests -v
+      - name: Build add-on container
+        run: docker build -t control4-monitor:test control4_monitor
+      - name: Verify runtime dependencies and ICMP
+        run: docker run --rm control4-monitor:test sh -c 'python -c "import paho.mqtt.client; import main" && ping -c 1 127.0.0.1'

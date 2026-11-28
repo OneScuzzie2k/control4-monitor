@@ -1,0 +1,51 @@
+name: Control4 Monitor
+version: "0.1.0"
+slug: control4_monitor
+description: Controller and touchscreen monitoring with a rolling log buffer and saved incidents
+url: https://github.com/OneScuzzie2k/control4-monitor
+arch:
+  - amd64
+  - aarch64
+startup: services
+boot: auto
+init: true
+stage: experimental
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:monitor-eye
+panel_title: Control4 Monitor
+services:
+  - mqtt:want
+ports:
+  5514/udp: 5514
+ports_description:
+  5514/udp: Optional syslog receiver; only configured source IPs are accepted
+options:
+  devices: []
+  interval_seconds: 10
+  timeout_seconds: 2
+  failure_threshold: 3
+  recovery_threshold: 2
+  retention_minutes: 60
+  incident_post_minutes: 10
+  max_incidents: 20
+  max_buffer_mb: 32
+  mqtt_enabled: true
+  syslog_enabled: true
+schema:
+  devices:
+    - name: str
+      host: str
+      kind: list(controller|screen|network)
+      tcp_ports: str
+      ping: bool
+  interval_seconds: int(5,300)
+  timeout_seconds: int(1,10)
+  failure_threshold: int(1,12)
+  recovery_threshold: int(1,12)
+  retention_minutes: int(15,240)
+  incident_post_minutes: int(1,60)
+  max_incidents: int(1,100)
+  max_buffer_mb: int(8,128)
+  mqtt_enabled: bool
+  syslog_enabled: bool

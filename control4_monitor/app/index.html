@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Control4 Monitor</title>
+<style>
+:root{color-scheme:dark;--bg:#101820;--card:#1b2935;--line:#344858;--muted:#a6bac9;--accent:#69d9ce}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#eef5f9;font:15px system-ui,sans-serif}main{max-width:1300px;margin:auto;padding:28px}header{display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap}h1{font-size:28px;margin:0}h2{font-size:19px;margin-top:30px}p{line-height:1.6}.muted,small{color:var(--muted)}.notice{padding:14px 18px;background:#223440;border-left:3px solid var(--accent);border-radius:6px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:14px;margin-top:20px}.card{padding:19px;border:1px solid var(--line);border-radius:12px;background:var(--card)}.card h3{margin:0 0 5px;font-size:17px}.badge{display:inline-block;padding:4px 9px;border-radius:20px;background:#3b4c59;margin:12px 0}.healthy{background:#174d40;color:#9befc4}.degraded{background:#654b1c;color:#ffe0a0}.unreachable{background:#682c35;color:#ffc3c3}.unknown{color:#c6d0d8}dl{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 0}dd{margin:0;text-align:right}dt{color:var(--muted)}a,button,select{background:#25434e;color:#e8fffc;border:1px solid #4d7880;border-radius:6px;padding:9px 12px;text-decoration:none;font:inherit;cursor:pointer}a:hover,button:hover{background:#315a66}.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.scroll{overflow:auto;border:1px solid var(--line);border-radius:8px;margin-top:12px;max-height:480px}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:11px;border-bottom:1px solid var(--line);vertical-align:top}th{background:var(--card);position:sticky;top:0}td.message{white-space:pre-wrap;word-break:break-word;min-width:260px}#error{color:#ffb7b7}code{color:var(--accent)}footer{margin:24px 0;color:var(--muted);font-size:13px}
+</style></head><body><main>
+<header><div><h1>Control4 Monitor</h1><p class="muted">Controller and touchscreen diagnostics</p></div><a href="api/export">Download rolling buffer</a></header>
+<p class="notice">Network and TCP checks help locate a failure. They do not measure Zigbee health or prove that Director is functioning. Internal device logs appear only when forwarded to the syslog receiver.</p>
+<p id="service" class="muted">Connecting…</p><p id="error" role="alert"></p>
+<section id="devices" class="grid" aria-label="Devices"></section>
+<h2>Saved incidents</h2><p class="muted">Each incident preserves the rolling buffer across all devices, plus a short capture after the failure and recovery. Downloads contain local addresses and any received device logs.</p>
+<div id="incidents"></div>
+<h2>Recent evidence</h2><div class="toolbar"><label for="filter">Device</label><select id="filter"><option value="">All devices</option></select><button id="pause">Pause updates</button></div>
+<div class="scroll"><table><thead><tr><th>Time</th><th>Device</th><th>Type</th><th>Details</th></tr></thead><tbody id="records"></tbody></table></div>
+<footer>Read-only monitoring · Logs stay on this Home Assistant installation · Times shown in your browser’s timezone · v0.1.0</footer>
+</main><script>
+const $=id=>document.getElementById(id);let paused=false,names={},configured=false;
+const time=ts=>ts?new Date(ts*1000).toLocaleString():'Never';
+function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;}
+async function get(path){const r=await fetch(path,{cache:'no-store'});if(!r.ok)throw Error('Unable to read monitor: HTTP '+r.status);return r.json();}
+function pair(dl,label,value){dl.append(el('dt',label),el('dd',value));}
+async function saveIncident(device){try{const r=await fetch('api/capture',{method:'POST',headers:{'Content-Type':'application/json','X-Control4-Monitor':'1'},body:JSON.stringify({device})});if(!r.ok)throw Error('Unable to save incident');await refresh();}catch(e){$('error').textContent=e.message;}}
+async function refresh(){if(paused)return;try{
+const s=await get('api/status');names=Object.fromEntries(s.devices.map(d=>[d.id,d.name]));
+$('service').textContent=`Buffer: ${s.retention_minutes} minutes · Syslog: ${s.syslog} · MQTT: ${s.mqtt} · Last cycle: ${time(s.last_cycle)} · Rate-limited logs: ${s.dropped_logs}`;
+$('devices').replaceChildren();if(!s.devices.length)$('devices').append(el('p','Add your controllers and screens in the add-on Configuration tab.'));
+for(const d of s.devices){const card=el('article',undefined,'card');card.append(el('h3',d.name),el('small',d.host+' · '+d.kind),el('br'),el('span',d.state,'badge '+d.state));const dl=el('dl');pair(dl,'Last check',time(d.last_sample));pair(dl,'Last device log',time(d.last_syslog));pair(dl,'Zigbee','Not measured');if(d.checks){const p=d.checks.ping;if(p)pair(dl,'Ping',p.ok?p.ms+' ms':p.error);for(const [port,result] of Object.entries(d.checks.tcp))pair(dl,'TCP '+port,result.ok?'Open ('+result.ms+' ms)':result.error);}card.append(dl);const capture=el('button','Save incident');capture.style.marginTop='16px';capture.addEventListener('click',()=>saveIncident(d.id));card.append(capture);$('devices').append(card);}
+if(!configured){for(const d of s.devices){const o=el('option',d.name);o.value=d.id;$('filter').append(o);}configured=true;}
+const incidents=await get('api/incidents');$('incidents').replaceChildren();if(!incidents.length)$('incidents').append(el('p','No confirmed outages recorded.','muted'));
+for(const i of incidents){const row=el('div',undefined,'card');row.style.marginBottom='10px';row.append(el('strong',(names[i.device]||i.device)+' · '+time(i.ts)),el('p',i.reason+' · '+(i.trigger==='manual'?'Manual capture':i.recovered_at?'Recovered '+time(i.recovered_at):'Recovery not yet observed')+(i.capture_until>Date.now()/1000?' · Capture active':' · Capture saved')+(i.truncated?' · Size limit reached; oldest evidence removed':'')));const a=el('a','Download incident');a.href='api/export?incident='+i.id;row.append(a);$('incidents').append(row);}
+const records=await get('api/records?device='+encodeURIComponent($('filter').value));$('records').replaceChildren();for(const r of records){const tr=el('tr');tr.append(el('td',time(r.ts)),el('td',names[r.device]||r.device),el('td',r.kind),el('td',r.kind==='syslog'?r.payload.message:JSON.stringify(r.payload),'message'));$('records').append(tr);}$('error').textContent='';
+}catch(e){$('error').textContent=e.message+' — displayed results may be stale.';}}
+$('filter').addEventListener('change',refresh);$('pause').addEventListener('click',()=>{paused=!paused;$('pause').textContent=paused?'Resume updates':'Pause updates';if(!paused)refresh();});refresh();setInterval(refresh,10000);
+</script></body></html>

@@ -1,0 +1,198 @@
+# Control4 Monitor
+
+A Home Assistant add-on for watching Control4 controllers and touchscreens and
+preserving evidence when something drops out. Configure your own device IPs in
+Home Assistant. This repository contains generic code only.
+
+**Experimental v0.1.0.** Network monitoring and a syslog receiver are implemented.
+Automatic retrieval of internal Control4 logs, CPU/memory statistics and Zigbee
+status is **not** implemented. No Control4 credentials are required.
+
+## Features
+
+- Configurable ICMP checks and optional TCP service checks for each device.
+- Dashboard inside Home Assistant, with response times and last received log time.
+- A rolling 60-minute buffer of probe results, transitions and received syslog.
+- Confirmed outages save the preceding buffer for **all** devices, helping compare
+  a controller failure with network equipment and other controllers/screens.
+- Ten-minute capture after failure, and another ten-minute capture on recovery.
+- **Save incident** button for a remote/Zigbee malfunction even while IP checks
+  remain healthy. It preserves the existing buffer and the following ten minutes.
+- Up to 20 saved incidents by default, surviving add-on restarts.
+- Optional MQTT discovery for status and connection-problem entities in HA.
+- JSON evidence downloads. No cloud log upload, analytics or telemetry.
+
+## Install and update
+
+Requires Home Assistant OS or another installation with Supervisor/add-on support.
+In **Settings → Add-ons → Add-on store → ⋮ → Repositories**, add:
+
+```text
+https://github.com/OneScuzzie2k/control4-monitor
+```
+
+Install **Control4 Monitor**, open **Configuration**, and add your device IPs.
+Start the add-on, enable **Start on boot**, then open its web interface.
+Supervisor builds the container locally on amd64 or aarch64. The first installation
+requires internet access for the Python base image and package downloads.
+
+Future releases increment the add-on version. Refresh the store to see the update,
+then update from the add-on page. Local options and `/data` persist across updates;
+include the add-on in your HA backups. The app does not install its own updates.
+
+## Configuration
+
+The initial device list is deliberately empty. Add one entry per controller,
+touchscreen and optional router/switch reference device. **These example IPs are
+documentation placeholders; replace them with your actual addresses.**
+
+```yaml
+devices:
+  - name: Example controller
+    host: 192.0.2.10
+    kind: controller
+    tcp_ports: ""
+    ping: true
+  - name: Example touchscreen
+    host: 192.0.2.20
+    kind: screen
+    tcp_ports: ""
+    ping: true
+  - name: Example network reference
+    host: 192.0.2.1
+    kind: network
+    tcp_ports: ""
+    ping: true
+interval_seconds: 10
+timeout_seconds: 2
+failure_threshold: 3
+recovery_threshold: 2
+retention_minutes: 60
+incident_post_minutes: 10
+max_incidents: 20
+max_buffer_mb: 32
+mqtt_enabled: true
+syslog_enabled: true
+```
+
+Use reserved/static numeric IPs. IPv4 and IPv6 targets are accepted. Device names
+and roles are user-supplied; entering an IP starts checks but does not automatically
+identify the hardware, retrieve its configuration, or discover all other devices.
+Add all controllers and screens individually.
+
+`tcp_ports` is a quoted comma-separated string such as `"443,5021"`. Start empty,
+then add only ports you have verified should accept connections on that particular
+device and firmware. Closed optional services otherwise create false incidents.
+TCP checks connect and immediately close without login or commands. ICMP can be
+disabled if a device blocks it, provided at least one TCP port is configured.
+
+### Interpreting health
+
+- **Unknown:** not enough observations since the monitor started.
+- **Healthy:** all configured checks pass, after the recovery threshold.
+- **Degraded:** some configured checks pass and others fail, after the failure threshold.
+- **Unreachable:** all configured checks fail, after the failure threshold. This
+  means unreachable from this monitor; it does not establish loss of device power.
+
+Default confirmation takes about 20–30 seconds for failure and 10–20 seconds for
+recovery. One dropped packet does not trigger an incident. Restarting the add-on
+resets probe state to unknown and records an observation gap. An open incident is
+only marked recovered after healthy observations; a restart does not imply recovery.
+
+**Healthy IP checks do not prove Director, Zigbee, a remote or a touchscreen UI
+is functioning.** For that symptom, press **Save incident** on the relevant device
+before restarting it, and obtain Control4 diagnostics if available.
+
+## Collecting device logs
+
+The add-on continuously produces its own timestamped diagnostic records. It also
+listens for **forwarded syslog on UDP 5514**, accepting packets only from configured
+device IPs. The dashboard shows **Last device log: Never** until a message arrives.
+Receipt time is recorded in UTC; original device timestamps are kept in the message.
+
+Configuring a device IP in this add-on does **not** enable logging on that device.
+Control4 exposes diagnostic logging through its own tooling; this app does not
+assume those interfaces are syslog or implement their proprietary protocols. Verify
+whether your model/OS can forward syslog using supported settings. If it cannot,
+collect internal logs using Composer/System Manager separately. Do not assume all
+Director or Zigbee log messages are being captured just because probes work.
+
+For a source with supported syslog forwarding, set the destination to your HA
+machine's LAN IP and UDP port **5514**. Sources limited to port 514 can use a host
+port mapping of 514 → container 5514 in the add-on Network settings, if that port is
+free. A relay can alter source addresses; this release only accepts configured
+source IPs, so direct forwarding is preferred. IPv6 receiving also depends on the
+HA host/container network supporting it.
+
+Syslog is plaintext UDP: delivery is not guaranteed and source IPs are not
+authentication. Keep the listener on a trusted LAN. Messages are capped at 8 KiB
+and 20 messages/second per source; dropped message counts are visible. Floods or
+storage limits can shorten retained history. No message-text filter discards an
+unexpected error: received logs from the configured devices are kept together.
+
+Control4 reference: [diagnostic logging in Composer](https://docs.control4.com/help/c4/software/cpro/dealer-composer-help/content/composerpro_userguide/logging_diagnostics_information.htm).
+
+## Evidence retention and privacy
+
+All options, probe history, device logs and incident captures live in the add-on's
+local `/data` directory. No home-specific configuration is included in this repo.
+MQTT, if enabled, publishes device names, addresses and status only to the MQTT
+broker registered with your HA Supervisor. Raw syslog is not published to MQTT.
+
+The rolling buffer is pruned by time and size every 30 seconds. The default payload
+budget is approximately 32 MiB for the live buffer and 32 MiB per incident, with 20
+incidents. SQLite indexes/WAL/free pages and short maintenance bursts add overhead;
+these are payload budgets rather than exact filesystem quotas. Oldest incident
+evidence is removed if its size budget is exceeded, and the incident is marked
+**truncated**. Deleted rows are reused; a SQLite database file may retain its high
+water size. Reduce `max_incidents` or `max_buffer_mb` on small storage devices.
+
+An incident protects evidence from the rolling time expiry, until superseded by
+the configured number of newer incidents or its own size limit. It cannot recover
+logs from before installation, while the app was stopped, or after evidence was
+discarded. During long outages, capture pauses after the post-failure window and
+resumes around recovery; it does not record the whole outage in the incident copy.
+Normal rolling probes continue throughout.
+
+Downloads include local IPs, names and potentially sensitive log content. Review
+and redact before sharing. Do not commit exports, credentials, databases or actual
+`options.json` files. Standard `.gitignore` exclusions are included.
+
+## Home Assistant alerts
+
+Install/configure an MQTT broker such as the Mosquitto add-on and the MQTT
+integration. With `mqtt_enabled: true`, Control4 Monitor reads the broker service
+details from Supervisor and creates two entities per configured device: **Monitor
+status** and **Connection problem**. Local monitoring works without MQTT.
+
+Use a Home Assistant automation with the relevant **Connection problem** entity
+changing to `on`, then a notification action to your phone. A second automation
+can notify on recovery. Entity IDs depend on your configured names; select them
+from HA's automation editor. MQTT entities expire when updates stop, so stale
+health should not appear healthy indefinitely. Removed devices' retained discovery
+entities can be deleted through HA/MQTT tools; this version does not automatically
+remove old discovery topics after configuration changes.
+
+## Development
+
+Python 3.13, standard library for monitoring/UI; paho-mqtt 2.1.0 for optional MQTT.
+
+```sh
+python -m unittest discover -s tests -v
+docker build -t control4-monitor:test control4_monitor
+```
+
+For local development, set `OPTIONS_PATH` to an untracked JSON configuration and
+`DATA_PATH` to an untracked data folder, then run
+`python control4_monitor/app/main.py`. Without `SUPERVISOR_TOKEN`, the web interface
+binds to loopback only on port 8099. Ping uses Linux iputils and must be tested in
+Linux/the container. Syslog defaults to UDP 5514; disable it when not needed.
+In HA, access is through ingress only; no public web port is exposed. Requests
+from peers other than the ingress gateway are rejected.
+
+CI tests the health logic, evidence retention, outage/recovery, real TCP probes,
+Linux ICMP, HTTP endpoints and ingress restriction, and builds/smoke-tests the
+container. Passing CI is not a substitute for validating on a real HA installation
+and your actual Control4 firmware.
+
+This is an independent project, not an official Control4/Snap One product.
