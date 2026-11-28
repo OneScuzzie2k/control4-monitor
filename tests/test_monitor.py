@@ -226,6 +226,11 @@ class SyslogTests(unittest.TestCase):
                 self.assertEqual(record["kind"], "syslog")
                 self.assertIn("zigbee error", record["payload"]["message"])
                 self.assertIsNotNone(m.snapshot()["devices"][0]["last_syslog"])
+                deadline = time.monotonic() + 3
+                while not m.store.incidents() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertEqual(m.store.incidents()[0]["trigger"], "syslog")
+                self.assertEqual(len(m.store.export(m.store.incidents()[0]["id"])["records"]), 1)
             finally:
                 sender.close(); m.stop.set(); worker.join(4); m.store.close()
 

@@ -16,6 +16,9 @@ status is **not** implemented. No Control4 credentials are required.
 - Confirmed outages save the preceding buffer for **all** devices, helping compare
   a controller failure with network equipment and other controllers/screens.
 - Ten-minute capture after failure, and another ten-minute capture on recovery.
+- Error-level syslog (RFC priority severity 0–3) automatically saves an incident,
+  even if network checks remain healthy. Repeated errors in the same device's
+  active capture window are grouped together.
 - **Save incident** button for a remote/Zigbee malfunction even while IP checks
   remain healthy. It preserves the existing buffer and the following ten minutes.
 - Up to 20 saved incidents by default, surviving add-on restarts.

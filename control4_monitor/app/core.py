@@ -167,19 +167,21 @@ class Store:
                     "INSERT INTO evidence(incident,ts,device,kind,payload) VALUES(?,?,?,?,?)",
                     (incident["id"], now, device, kind, encoded))
 
-    def incident(self, device, reason, ts=None, manual=False):
+    def incident(self, device, reason, ts=None, manual=False, trigger="network"):
         now = time.time() if ts is None else ts
+        trigger = "manual" if manual else trigger
         with self.lock, self.db:
             # Keep one open incident per host, even if the process restarts.
             existing = None if manual else self.db.execute(
-                "SELECT id FROM incidents WHERE device=? AND recovered_at IS NULL AND trigger='network' ORDER BY id DESC LIMIT 1",
-                (device,)).fetchone()
+                "SELECT id FROM incidents WHERE device=? AND recovered_at IS NULL AND trigger=? "
+                "AND (trigger='network' OR capture_until>=?) ORDER BY id DESC LIMIT 1",
+                (device, trigger, now)).fetchone()
             if existing:
                 return existing["id"]
             cur = self.db.execute(
                 "INSERT INTO incidents(ts,device,reason,capture_until,trigger) VALUES(?,?,?,?,?)",
                 (now, device, reason, now + self.cfg["incident_post_minutes"] * 60,
-                 "manual" if manual else "network"))
+                 trigger))
             incident_id = cur.lastrowid
             self.db.execute("""INSERT INTO evidence(incident,ts,device,kind,payload)
                 SELECT ?,ts,device,kind,payload FROM records WHERE ts>=? AND ts<=? ORDER BY id""",

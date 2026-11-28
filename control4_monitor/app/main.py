@@ -259,6 +259,11 @@ class Monitor:
                     now = time.time()
                     self.store.add(device.id, "syslog", {"source": source, "message": text,
                                                         "possibly_truncated": len(data) == 8192}, now)
+                    priority = re.match(r"^<(\d{1,3})>", text)
+                    if priority and 0 <= int(priority[1]) <= 191 and int(priority[1]) % 8 <= 3:
+                        self.store.incident(device.id,
+                            "Error-level syslog received; inspect captured messages",
+                            now, trigger="syslog")
                     with self.lock:
                         self.status[device.id] = self.status[device.id] | {"last_syslog": now}
         except Exception:
