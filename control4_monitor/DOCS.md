@@ -7,7 +7,11 @@
    Changes take effect without restarting. Existing settings are carried forward
    when updating from v0.1.0.
 3. Add only verified TCP service ports to detect partial service outages.
-4. Under **View details → Connect device logs**, configure a dedicated SSH account
+4. Under **View details → Connect device logs**, choose **Start Control4 logs**.
+   Compatible devices stream their logs through the existing TLS management
+   service without SSH accounts. The first connection pins its TLS certificate.
+   Individual stream status appears in device details. No logging levels change.
+   Under **Advanced**, optional SFTP can instead use an existing dedicated SSH account
    with readable logs and SFTP support. Check the host fingerprint against a trusted
    connection, enter credentials locally, then **Test & save connection**.
    Alternatively, if supported, forward syslog to the HA machine's IP, UDP 5514.
@@ -20,7 +24,8 @@ The default buffer is one hour; each saved incident includes evidence across all
 configured devices, with ten minutes following the failure and recovery.
 
 **Limits:** This version does not directly measure Zigbee status. A successful
-ping/TCP connection does not prove the controller application is working. SFTP
+ping/TCP connection does not prove the controller application is working. Control4
+management log streaming depends on OS compatibility and available log files. SFTP
 access and file permissions must be verified on your controller; open SSH alone
 does not establish compatibility. Evidence stays local; exports contain addresses
 and log text. Credentials stay in private add-on data and may be included in HA

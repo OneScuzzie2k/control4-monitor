@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0
+
+- Stream Control4 logs through the existing System Manager TLS service on compatible
+  controllers, without SSH accounts or passwords.
+- Pin the device certificate and expose the status of each read-only log stream.
+- Capture fresh Ethernet link events and error messages in automatic incidents.
+- Keep optional SFTP settings under Advanced and remove the management-port example
+  from raw TCP probe configuration.
+
 ## 0.5.0
 
 - Add a local connection form for opt-in SSH/SFTP device log collection.

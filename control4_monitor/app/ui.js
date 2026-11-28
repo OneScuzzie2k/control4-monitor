@@ -49,6 +49,9 @@ function renderDetails() {
   pair($('detailData'), 'Last check', time(d.last_sample));
   pair($('detailData'), 'Last device log', d.last_syslog ? time(d.last_syslog) : 'No logs received');
   pair($('detailData'), 'SFTP log reader', d.log_reader?.state || 'Not configured');
+  pair($('detailData'), 'Control4 logs', d.control4_logs?.state || 'Not connected');
+  for (const [path, state] of Object.entries(d.control4_logs?.streams || {}))
+    pair($('detailData'), path.split('/').pop(), state.state + (state.last_message ? ' · ' + time(state.last_message) : ''));
   if (d.log_reader?.last_poll) pair($('detailData'), 'Last log poll', time(d.log_reader.last_poll));
   if (d.log_reader?.paths?.length) pair($('detailData'), 'Readable files', d.log_reader.paths.join(', '));
   if (d.checks?.ping) pair($('detailData'), 'Ping', d.checks.ping.ok ? d.checks.ping.ms + ' ms' : d.checks.ping.error);
@@ -111,7 +114,7 @@ async function refresh() {
     if (!incidents.length) $('incidents').append(el('p', 'No incidents recorded. Confirmed connection failures will appear here automatically.', 'empty-state'));
     for (const incident of incidents) {
       const row = el('div', undefined, 'card'); row.style.marginBottom = '10px';
-      const outcome = incident.trigger === 'manual' ? 'Manual capture' : incident.trigger === 'syslog' ? 'Error log capture' : incident.recovered_at ? 'Recovered ' + time(incident.recovered_at) : 'Recovery not yet observed';
+      const outcome = incident.trigger === 'manual' ? 'Manual capture' : ['syslog', 'device_log'].includes(incident.trigger) ? 'Device log capture' : incident.recovered_at ? 'Recovered ' + time(incident.recovered_at) : 'Recovery not yet observed';
       const capture = incident.capture_until > Date.now()/1000 ? 'Capture active' : 'Capture saved';
       row.append(el('strong', (names[incident.device] || incident.device) + ' · ' + time(incident.ts)),
         el('p', `${incident.reason} · ${outcome} · ${capture}${incident.truncated ? ' · Size limit reached; oldest evidence removed' : ''}`));
@@ -183,6 +186,8 @@ $('detailLogs').addEventListener('click', () => {
   $('logFingerprint').textContent = 'Check the identity before connecting.';
   $('logUsername').value = ''; $('logPassword').value = ''; $('logConsent').checked = false;
   $('logError').textContent = ''; $('detailDialog').close(); $('logDialog').showModal();
+  $('control4LogState').textContent = deviceStatus.find(d => d.id === logDeviceId)?.control4_logs?.state || 'Not connected';
+  $('control4LogError').textContent = '';
 });
 $('cancelLogs').addEventListener('click', () => $('logDialog').close());
 $('logDialog').addEventListener('close', () => { $('logPassword').value = ''; logPin = null; });
@@ -210,3 +215,15 @@ $('disconnectLogs').addEventListener('click', async () => {
   try { await request('api/log-connection', {device: logDeviceId, action: 'disconnect'}); $('logDialog').close(); await refresh(); showDetails(logDeviceId); }
   catch (error) { $('logError').textContent = error.message; }
 });
+$('closeControl4Logs').addEventListener('click', () => $('logDialog').close());
+for (const [id, action] of [['connectControl4Logs', 'connect'], ['disconnectControl4Logs', 'disconnect']]) {
+  $(id).addEventListener('click', async () => {
+    $(id).disabled = true; $('control4LogError').textContent = '';
+    try {
+      const result = await request('api/control4-logs', {device: logDeviceId, action});
+      $('control4LogState').textContent = result.state;
+      await refresh();
+    } catch (error) { $('control4LogError').textContent = error.message; }
+    finally { $(id).disabled = false; }
+  });
+}

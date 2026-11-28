@@ -4,8 +4,8 @@ A Home Assistant add-on for watching Control4 controllers and touchscreens and
 preserving evidence when something drops out. Configure your own device IPs in
 Home Assistant. This repository contains generic code only.
 
-**Experimental v0.5.0.** Network monitoring, syslog receiving and opt-in SFTP log
-collection are implemented. CPU/memory statistics and direct Zigbee status are
+**Experimental v0.6.0.** Network monitoring, Control4 management log streams,
+syslog receiving and optional SFTP collection are implemented. CPU/memory statistics and direct Zigbee status are
 not measured. Network monitoring requires no Control4 credentials; SFTP requires
 a valid account, readable log files and an available SFTP subsystem.
 
@@ -131,6 +131,38 @@ is functioning.** For that symptom, press **Save incident** on the relevant devi
 before restarting it, and obtain Control4 diagnostics if available.
 
 ## Collecting device logs
+
+### Control4 management connection (no SSH account)
+
+Open **View details → Connect device logs → Start Control4 logs**. Compatible
+Control4 3.x devices expose their System Manager logging service over TLS on
+port 5810. The app verifies the logger-list response, then reads six fixed log
+paths for ZAP, zserver2, network, kernel, watchdog and temperature records.
+It sends only `log` and `tail <fixed path>` commands. It does not change logging
+levels, destinations, networking or controller services. Compatibility varies;
+each stream has its own connection status. This method was verified on OS 3.4.0.
+
+No SSH account or password is needed. Controllers use self-signed certificates;
+the first connection trusts the selected LAN device and pins its SHA256 TLS
+certificate. Later mismatches are rejected. To replace a device/certificate,
+stop the connection and reconnect only after verifying the device identity.
+Connection settings remain in private add-on data, not this repository.
+
+Streams stay open when logs are quiet and reconnect every five minutes to refresh
+rotated paths. Connection failures retry after one minute. Initial/reconnected
+streams replay the server's recent tail; bounded in-memory deduplication reduces
+duplicates. Restart, rotation and stream outages can cause duplicates or gaps.
+Lines are capped at 8 KiB and 40 lines/second per stream. Counters expose dropped
+lines. Existing error-level logging may be quiet; this app does not enable DEBUG.
+
+Fresh timestamped error messages and Ethernet link events automatically preserve
+an incident, even if ping checks pass. Old replayed messages do not create new
+incidents. Collection time and the original timestamp in each message are kept.
+Use **Stop Control4 logs** to disconnect. Optional SFTP remains under Advanced.
+
+Avoid raw TCP probes against the TLS management port: opening and closing it
+without a TLS handshake can generate controller errors. Use this logging
+connection to inspect management-service availability instead.
 
 ### Optional authenticated SFTP collection
 

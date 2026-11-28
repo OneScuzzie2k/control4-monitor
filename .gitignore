@@ -7,6 +7,7 @@ data/
 options.json
 devices.json
 log_credentials.json
+control4_log_connections.json
 *.db
 *.db-*
 *.sqlite*

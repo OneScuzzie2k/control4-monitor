@@ -1,0 +1,100 @@
+import json
+import sys
+import tempfile
+import time
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import patch, MagicMock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'control4_monitor' / 'app'))
+from core import load_options
+from main import Monitor
+from control4logs import event_reason, open_connection, query_loggers, PATHS
+
+
+class Control4LogTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name)
+        self.cfg, devices = load_options({'devices': [dict(name='Example', host='192.0.2.10')]})
+        self.device_id = devices[0].id
+        self.monitor = Monitor(self.cfg, devices, self.path)
+        self.reader = self.monitor.control4_logs
+
+    def tearDown(self):
+        self.monitor.stop.set()
+        self.monitor.store.close()
+        self.tmp.cleanup()
+
+    def test_stale_tails_do_not_trigger_new_incidents(self):
+        now = time.time()
+        old = b'2020-01-01T00:00:00+00:00 host err Ethernet failed'
+        self.reader.record(self.device_id, PATHS[0], old, True)
+        self.assertEqual(len(self.monitor.store.records()), 1)
+        self.assertEqual(self.monitor.store.incidents(), [])
+        self.assertIsNone(event_reason('ERROR: no timestamp', now))
+
+    def test_live_link_event_preserves_prior_evidence(self):
+        self.monitor.store.add(self.device_id, 'probe', {'state':'healthy'})
+        stamp = datetime.now(timezone.utc).isoformat(timespec='seconds')
+        line = (stamp + ' host info IPv6: ADDRCONF(NETDEV_UP): eth0: link is not ready').encode()
+        self.reader.record(self.device_id, PATHS[3], line)
+        incident = self.monitor.store.incidents()[0]
+        self.assertEqual(incident['trigger'], 'device_log')
+        self.assertIn('Ethernet', incident['reason'])
+        self.assertEqual(len(self.monitor.store.export(incident['id'])['records']), 2)
+
+    def test_replayed_tail_deduplicated_but_live_repeated_lines_kept(self):
+        self.reader.record(self.device_id, PATHS[0], b'example line', True)
+        self.reader.record(self.device_id, PATHS[0], b'example line', True)
+        self.assertEqual(len(self.monitor.store.records()), 1)
+        self.reader.record(self.device_id, PATHS[0], b'example line', False)
+        self.assertEqual(len(self.monitor.store.records()), 2)
+
+    def test_certificate_mismatch_closes_before_command(self):
+        raw, connection, context = MagicMock(), MagicMock(), MagicMock()
+        connection.getpeercert.return_value = b'unexpected certificate'
+        context.wrap_socket.return_value = connection
+        with patch('control4logs.socket.create_connection', return_value=raw), patch('control4logs.ssl.SSLContext', return_value=context):
+            with self.assertRaisesRegex(ValueError, 'certificate changed'):
+                open_connection('192.0.2.10', '0' * 64)
+        connection.sendall.assert_not_called()
+        connection.close.assert_called_once()
+
+    def test_connection_verified_and_persisted_without_accounts(self):
+        connection = MagicMock()
+        connection.recv.return_value = b'Logger Type Destination\nzap program /var/log/debug/zap.log\nOK\n'
+        with patch('control4logs.open_connection', return_value=(connection, 'a'*64)):
+            self.reader.configure(dict(device=self.device_id, action='connect'))
+        connection.sendall.assert_called_once_with(b'log\n')
+        saved = json.loads(self.reader.path.read_text())
+        self.assertEqual(saved[self.device_id], {'pin':'a'*64})
+        restarted = type(self.reader)(self.monitor, self.path)
+        self.assertTrue(restarted.status(self.device_id)['enabled'])
+        self.reader.configure(dict(device=self.device_id, action='disconnect'))
+        self.assertFalse(self.reader.status(self.device_id)['enabled'])
+
+    def test_incompatible_service_is_not_saved(self):
+        connection = MagicMock()
+        connection.recv.return_value = b'ERROR\n'
+        with patch('control4logs.open_connection', return_value=(connection, 'a'*64)):
+            # Bound the synthetic peer to one response, then EOF.
+            connection.recv.side_effect = [b'ERROR\n', b'']
+            with self.assertRaises(ValueError):
+                self.reader.configure(dict(device=self.device_id, action='connect'))
+        self.assertFalse(self.reader.path.exists())
+
+    def test_heartbeat_is_discarded_and_stream_shutdown_closes_socket(self):
+        connection = MagicMock()
+        line = b'2020-01-01T00:00:00+00:00 host info existing log\n'
+        def receive(*args):
+            self.monitor.stop.set()
+            return b'\x00\x00' + line
+        connection.recv.side_effect = receive
+        self.reader.connections[self.device_id] = {'pin':'a'*64}
+        with patch('control4logs.open_connection', return_value=(connection, 'a'*64)):
+            self.reader.stream(self.device_id, PATHS[0], 0)
+        connection.sendall.assert_called_once_with(('tail '+PATHS[0]+'\n').encode())
+        self.assertEqual(self.monitor.store.records()[0]['payload']['message'], line.decode().strip())
+        connection.close.assert_called_once()
