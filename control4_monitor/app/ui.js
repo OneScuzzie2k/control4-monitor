@@ -115,7 +115,7 @@ async function refresh() {
     if (!incidents.length) $('incidents').append(el('p', 'No incidents recorded. Confirmed connection failures will appear here automatically.', 'empty-state'));
     for (const incident of incidents) {
       const row = el('div', undefined, 'card'); row.style.marginBottom = '10px';
-      const outcome = incident.trigger === 'manual' ? 'Manual capture' : ['syslog', 'device_log'].includes(incident.trigger) ? 'Device log capture' : incident.recovered_at ? 'Recovered ' + time(incident.recovered_at) : 'Recovery not yet observed';
+      const outcome = incident.trigger === 'manual' ? 'Manual capture' : ['syslog', 'device_log'].includes(incident.trigger) ? 'Device log capture' : incident.trigger === 'management' ? 'Log collection interrupted · ' + (incident.recovered_at ? 'Reconnected ' + time(incident.recovered_at) : 'Awaiting reconnection') : incident.recovered_at ? 'Recovered ' + time(incident.recovered_at) : 'Recovery not yet observed';
       const capture = incident.capture_until > Date.now()/1000 ? 'Capture active' : 'Capture saved';
       row.append(el('strong', (names[incident.device] || incident.device) + ' · ' + time(incident.ts)),
         el('p', `${incident.reason} · ${outcome} · ${capture}${incident.truncated ? ' · Size limit reached; oldest evidence removed' : ''}`));

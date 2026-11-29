@@ -17,6 +17,24 @@ PATHS = ('/var/log/debug/zap.log', '/var/log/debug/zserver.log',
          '/var/log/debug/watchdog.log', '/var/log/log/thermal.txt')
 
 
+def failure_reason(error):
+    if isinstance(error, ConnectionResetError):
+        return 'connection_reset'
+    if isinstance(error, ConnectionRefusedError):
+        return 'connection_refused'
+    if isinstance(error, (TimeoutError, socket.timeout)):
+        return 'connection_timeout'
+    if isinstance(error, ssl.SSLError):
+        return 'tls_error'
+    if isinstance(error, ValueError):
+        return 'certificate_or_protocol_rejected'
+    if isinstance(error, OSError) and str(error) == 'Stream closed':
+        return 'stream_closed_by_peer'
+    if isinstance(error, OSError) and str(error) == 'Log stream unavailable':
+        return 'log_unavailable'
+    return type(error).__name__  # No addresses, certificates or raw exception text.
+
+
 def open_connection(host, pin=None):
     # These controllers use self-signed certificates. Pin the first LAN contact;
     # subsequent sessions must match before any management command is sent.
@@ -65,8 +83,10 @@ def event_reason(message, now):
         return None
     if re.search(r'(?i)eth0.*(?:link is not ready|link.*down)|eth0 NIC Link is Up', message):
         return 'Controller Ethernet link changed; inspect device logs'
-    if re.search(r'(?i)\b(?:ERROR|FATAL):|\b(?:err|crit|alert|emerg)\b|kernel panic|out of memory|segfault', message):
-        return 'Controller error log received; inspect device logs'
+    if re.search(r'(?i)\bFATAL:|\b(?:crit|alert|emerg)\b|kernel panic|out of memory|segfault', message):
+        return 'Controller critical log event; inspect device logs'
+    if re.search(r'(?i)\bERROR:.*(?:ZapClient|Ezsp|NcpInterface|Em357|Zserver)', message):
+        return 'Controller Zigbee error event; inspect device logs'
     return None
 
 
@@ -214,10 +234,10 @@ class Control4Logs:
                         self.record(device_id, path, pending[:8192], first, True)
                         pending = b''
                     first = False
-            except Exception:
+            except Exception as error:
                 retry_delay = 60
                 if ever_streamed and self.active(device_id, generation):
-                    self.stream_failed(device_id, path)
+                    self.stream_failed(device_id, path, failure_reason(error))
                 with self.lock:
                     if self.generation[device_id] == generation:
                         self.stream_states[key] = dict(state='Unavailable; retrying in 60 seconds')
@@ -228,14 +248,15 @@ class Control4Logs:
                 if not self.active(device_id, generation) or self.monitor.stop.wait(1):
                     return
 
-    def stream_failed(self, device_id, path):
+    def stream_failed(self, device_id, path, reason='unspecified'):
         key = (device_id, path)
         with self.lock:
             if key in self.failed_streams:
                 return
             self.failed_streams.add(key)
         now = time.time()
-        self.monitor.store.add(device_id, 'log_connection', dict(event='disconnected', path=path), now)
+        self.monitor.store.add(device_id, 'log_connection', dict(event='disconnected', path=path,
+                                                              reason=reason, controller_offline_confirmed=False), now)
         self.monitor.store.incident(device_id,
             'Established Control4 log connection lost; inspect preserved logs and network checks',
             now, trigger='management')

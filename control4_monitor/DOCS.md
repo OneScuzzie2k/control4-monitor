@@ -37,5 +37,7 @@ See the [full configuration and retention guide](https://github.com/OneScuzzie2k
 For mobile outage alerts, create a local HA webhook automation targeting your
 individual phone's `notify.mobile_app_...` action. Configure its webhook URL under
 **Notifications** in the monitor and send a test alert. Outage events are sent only
-after incident evidence is saved; related controller events within two minutes
+after incident evidence is saved and fresh network checks still show the controller
+unreachable for another 60 seconds. Log-reader interruptions and recovered outages
+keep their evidence without a phone alert. Related controller events within two minutes
 are grouped. HA and the phone handle actual notification delivery.

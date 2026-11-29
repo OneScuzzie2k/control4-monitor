@@ -10,7 +10,7 @@ from unittest.mock import patch, MagicMock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'control4_monitor' / 'app'))
 from core import load_options
 from main import Monitor
-from control4logs import event_reason, open_connection, query_loggers, PATHS
+from control4logs import event_reason, failure_reason, open_connection, query_loggers, PATHS
 
 
 class Control4LogTests(unittest.TestCase):
@@ -34,6 +34,18 @@ class Control4LogTests(unittest.TestCase):
         self.assertEqual(len(self.monitor.store.records()), 1)
         self.assertEqual(self.monitor.store.incidents(), [])
         self.assertIsNone(event_reason('ERROR: no timestamp', now))
+
+    def test_routine_error_messages_do_not_fill_incident_history(self):
+        stamp = datetime.now(timezone.utc).isoformat(timespec='seconds')
+        self.assertIsNone(event_reason(stamp+' host err dhclient suspect value in option - discarded',time.time()))
+        self.assertIsNone(event_reason(stamp+' host err audio: ERROR: Invalid processor or output handle',time.time()))
+        self.assertIn('Zigbee',event_reason(stamp+' host ERROR: ZapClient::tick: response timed out',time.time()))
+        self.assertIn('critical',event_reason(stamp+' host err kernel panic',time.time()))
+
+    def test_disconnect_reason_is_useful_without_raw_exception_details(self):
+        self.assertEqual(failure_reason(ConnectionResetError('private peer details')),'connection_reset')
+        self.assertEqual(failure_reason(OSError('Stream closed')),'stream_closed_by_peer')
+        self.assertNotIn('private',failure_reason(RuntimeError('private message')))
 
     def test_live_link_event_preserves_prior_evidence(self):
         self.monitor.store.add(self.device_id, 'probe', {'state':'healthy'})

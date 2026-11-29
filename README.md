@@ -4,7 +4,7 @@ A Home Assistant add-on for watching Control4 controllers and touchscreens and
 preserving evidence when something drops out. Configure your own device IPs in
 Home Assistant. This repository contains generic code only.
 
-**Experimental v0.7.0.** Network monitoring, Control4 management log streams,
+**Experimental v0.7.1.** Network monitoring, Control4 management log streams,
 syslog receiving and optional SFTP collection are implemented. CPU/memory statistics and direct Zigbee status are
 not measured. Network monitoring requires no Control4 credentials; SFTP requires
 a valid account, readable log files and an available SFTP subsystem.
@@ -143,9 +143,11 @@ webhook URL. Only local IP addresses/localhost and `/api/webhook/<id>` paths are
 accepted. Save, then use **Send test alert** and verify it on the chosen phone.
 The URL remains in private add-on data, outside status and evidence exports.
 
-Events are handed to HA only after a new controller network/management incident
-and its evidence have been committed. Screens, manual captures, ordinary error
-log incidents and incidents predating notification enablement are excluded.
+Events are handed to HA only after a controller network outage and its evidence
+have been committed, and fresh network checks continue to show the controller
+unreachable for a further 60 seconds after probe debounce. Brief recovered outages,
+log-stream-only interruptions, partial-service failures, screens, manual captures,
+ordinary log events and incidents predating notification enablement are excluded.
 Related incidents within two minutes are grouped per controller. Failed handoffs
 retry after 30 seconds, including after restart. Successful handoff state persists.
 HA accepting a webhook does not prove the automation or phone delivered it;
@@ -182,8 +184,9 @@ duplicates. Restart, rotation and stream outages can cause duplicates or gaps.
 Lines are capped at 8 KiB and 40 lines/second per stream. Counters expose dropped
 lines. Existing error-level logging may be quiet; this app does not enable DEBUG.
 
-Fresh timestamped error messages and Ethernet link events automatically preserve
-an incident, even if ping checks pass. Old replayed messages do not create new
+Fresh critical/Zigbee fault messages and Ethernet link events automatically preserve
+an incident, even if ping checks pass. Routine error-level text remains in the
+rolling logs without filling saved-incident history. Old replayed messages do not create new
 incidents. Collection time and the original timestamp in each message are kept.
 Use **Stop Control4 logs** to disconnect. Optional SFTP remains under Advanced.
 

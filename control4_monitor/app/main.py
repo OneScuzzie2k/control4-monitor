@@ -183,6 +183,7 @@ class Monitor:
                 return
             self.status[device.id] = self.status[device.id] | dict(
                 state=state, last_sample=now, checks=sample,
+                unreachable_since=(self.status[device.id].get('unreachable_since') or now) if state == 'unreachable' else None,
                 consecutive_failures=health.bad)
         if old != state:
             self.store.add(device.id, "transition", {"from": old, "to": state}, now)

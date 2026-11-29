@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.1
+
+- Notify phones only for confirmed network unreachability sustained for a further
+  60 seconds with fresh probe results. Suppress recovered, partial-service and
+  log-reader-only failures while preserving their evidence.
+- Label management incidents as log collection interruptions, separate from
+  controller network outages, and record safe disconnect reason codes.
+- Keep routine error-level text in rolling logs instead of creating repeated
+  incidents; retain automatic captures for Ethernet, critical and Zigbee faults.
+
 ## 0.7.0
 
 - Add local HA webhook notifications after controller outage evidence is committed.

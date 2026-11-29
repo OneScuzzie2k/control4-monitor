@@ -26,6 +26,9 @@ class NotificationTests(unittest.TestCase):
         self.monitor=Monitor(self.cfg,devices,self.path)
         self.controller,self.screen=devices
         self.notifications=self.monitor.notifications
+        self.alert_time=time.time()+300
+        self.monitor.status[self.controller.id].update(state='unreachable',last_sample=self.alert_time,
+                                                     unreachable_since=self.alert_time-300)
 
     def tearDown(self):
         self.monitor.store.close()
@@ -33,6 +36,10 @@ class NotificationTests(unittest.TestCase):
 
     def enable(self):
         self.notifications.configure(dict(enabled=True,url=URL))
+
+    def process(self, notifications=None, at=None):
+        with patch('notifications.time.time',return_value=at or self.alert_time):
+            (notifications or self.notifications).process()
 
     def test_only_local_ha_webhook_urls_allowed(self):
         self.assertEqual(validate_url(URL),URL)
@@ -56,7 +63,7 @@ class NotificationTests(unittest.TestCase):
                 self.assertEqual(db.execute('SELECT count(*) FROM evidence WHERE incident=?',(incident,)).fetchone()[0],1)
             received.append(payload)
         with patch.object(self.notifications,'send',side_effect=send):
-            self.notifications.process()
+            self.process()
         self.assertEqual(len(received),1)
         self.assertEqual(received[0]['incident_id'],incident)
         self.assertIn('saved',received[0]['message'])
@@ -69,7 +76,7 @@ class NotificationTests(unittest.TestCase):
         for device,trigger in [(self.screen.id,'network'),(self.controller.id,'manual'),(self.controller.id,'device_log'),(self.controller.id,'syslog')]:
             self.monitor.store.incident(device,'other incident',now+1,trigger=trigger)
         with patch.object(self.notifications,'send') as send:
-            self.notifications.process()
+            self.process()
             send.assert_not_called()
 
     def test_same_outage_grouped_and_success_not_repeated_after_restart(self):
@@ -78,25 +85,74 @@ class NotificationTests(unittest.TestCase):
         self.monitor.store.incident(self.controller.id,'stream lost',now,trigger='management')
         self.monitor.store.incident(self.controller.id,'offline',now+30,trigger='network')
         with patch.object(self.notifications,'send') as send:
-            self.notifications.process()
-            self.notifications.process()
+            self.process()
+            self.process()
             self.assertEqual(send.call_count,1)
         restarted=type(self.notifications)(self.monitor,self.path)
         with patch.object(restarted,'send') as send:
-            restarted.process()
+            self.process(restarted)
             send.assert_not_called()
 
     def test_failed_handoff_remains_pending_for_retry(self):
         self.enable()
         incident=self.monitor.store.incident(self.controller.id,'offline',time.time()+1)
         with patch.object(self.notifications,'send',side_effect=OSError('offline')):
-            with self.assertRaises(OSError):self.notifications.process()
+            with self.assertRaises(OSError):self.process()
         self.assertNotIn(str(incident),self.notifications.cfg['sent'])
         with patch.object(self.notifications,'send') as send:
-            self.notifications.process()
+            self.process()
             send.assert_called_once()
 
     def test_webhook_secret_excluded_from_status_and_evidence_exports(self):
         self.enable()
         self.assertNotIn('example_local_webhook_id',json.dumps([self.notifications.status(),self.monitor.snapshot(),self.monitor.store.export()]))
         self.assertIn('example_local_webhook_id',self.notifications.path.read_text())
+
+    def test_log_stream_loss_with_healthy_network_is_saved_without_phone_alert(self):
+        self.enable()
+        self.monitor.status[self.controller.id].update(state='healthy')
+        incident=self.monitor.store.incident(self.controller.id,'stream lost',time.time()+1,trigger='management')
+        with patch.object(self.notifications,'send') as send:
+            self.process()
+            send.assert_not_called()
+        self.assertEqual(self.monitor.store.export(incident)['metadata']['trigger'],'management')
+
+    def test_short_network_outage_recovery_is_not_notified(self):
+        self.enable()
+        now=time.time()+1
+        incident=self.monitor.store.incident(self.controller.id,'offline',now)
+        self.monitor.store.recover(self.controller.id,now+20)
+        self.monitor.status[self.controller.id].update(state='healthy')
+        with patch.object(self.notifications,'send') as send:
+            self.process()
+            send.assert_not_called()
+        self.assertIsNotNone(self.monitor.store.export(incident)['metadata']['recovered_at'])
+
+    def test_sustained_fresh_unreachable_checks_required_before_alert(self):
+        self.enable()
+        start=time.time()+1
+        self.monitor.store.incident(self.controller.id,'offline',start)
+        with patch.object(self.notifications,'send') as send:
+            self.monitor.status[self.controller.id].update(unreachable_since=start,last_sample=start+59)
+            self.process(at=start+59)
+            send.assert_not_called()
+            self.monitor.status[self.controller.id]['last_sample']=start+61
+            self.process(at=start+61)
+            send.assert_called_once()
+
+    def test_stale_checks_or_partial_service_failure_cannot_claim_offline(self):
+        self.enable()
+        self.monitor.store.incident(self.controller.id,'connection failure',time.time()+1)
+        with patch.object(self.notifications,'send') as send:
+            self.monitor.status[self.controller.id]['last_sample']=self.alert_time-100
+            self.process()
+            self.monitor.status[self.controller.id].update(state='degraded',last_sample=self.alert_time)
+            self.process()
+            send.assert_not_called()
+            # Later total failure must be confirmed for a full minute of its own.
+            self.monitor.status[self.controller.id].update(state='unreachable',unreachable_since=self.alert_time-10)
+            self.process()
+            send.assert_not_called()
+            self.monitor.status[self.controller.id].update(last_sample=self.alert_time+60)
+            self.process(at=self.alert_time+60)
+            send.assert_called_once()

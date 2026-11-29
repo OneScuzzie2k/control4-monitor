@@ -10,6 +10,8 @@ import time
 from urllib.parse import urlsplit
 import urllib.request
 
+CONFIRM_SECONDS = 60
+
 
 def validate_url(value):
     parsed = urlsplit(value)
@@ -43,7 +45,8 @@ class Notifications:
     def status(self):
         with self.lock:
             return dict(enabled=self.cfg['enabled'], configured=bool(self.cfg['url']),
-                        state=self.state, last_handoff=self.last_handoff)
+                        state=self.state, last_handoff=self.last_handoff,
+                        confirm_seconds=CONFIRM_SECONDS)
 
     def persist(self):
         temporary = self.path.with_suffix('.tmp')
@@ -97,12 +100,27 @@ class Notifications:
         incidents = sorted(self.monitor.store.incidents(), key=lambda i: i['id'])
         with self.monitor.lock:
             devices = {d.id:d for d in self.monitor.devices if d.kind == 'controller'}
+            states = {key:dict(value) for key,value in self.monitor.status.items()}
+        now = time.time()
         for incident in incidents:
             key, device = str(incident['id']), devices.get(incident['device'])
             with self.lock:
                 if (not self.cfg['enabled'] or key in self.cfg['sent'] or
                     incident['ts'] < self.cfg['since'] or not device or
-                    incident['trigger'] not in ('network', 'management')):
+                    incident['trigger'] != 'network'):
+                    continue
+                status = states.get(device.id, {})
+                last_sample = status.get('last_sample')
+                fresh = last_sample is not None and 0 <= now-last_sample <= max(30, self.monitor.cfg['interval_seconds']*3)
+                if incident['recovered_at'] is not None or (fresh and status.get('state') == 'healthy' and last_sample >= incident['ts']):
+                    self.cfg['sent'][key] = 'Suppressed: controller recovered or remained reachable'
+                    self.persist()
+                    continue
+                # A log reader disconnect is not proof that its controller is offline.
+                # Wait beyond probe debounce, and recheck fresh network observations.
+                offline_since = status.get('unreachable_since')
+                if (now-incident['ts'] < CONFIRM_SECONDS or not fresh or status.get('state') != 'unreachable' or
+                    offline_since is None or now-offline_since < CONFIRM_SECONDS):
                     continue
                 # A stream drop and failed probes can describe the same outage.
                 previous = self.cfg['last_alert'].get(device.id, 0)
@@ -112,7 +130,7 @@ class Notifications:
                     continue
             payload = dict(event='controller_incident_saved', device_id=device.id, name=device.name,
                 incident_id=incident['id'], trigger=incident['trigger'], reason=incident['reason'],
-                message=f'{device.name}: connection lost. Incident #{incident["id"]} saved with up to {self.monitor.cfg["retention_minutes"]} minutes of available logs and checks. Capture continues after reconnection.')
+                message=f'{device.name}: controller offline confirmed. Incident #{incident["id"]} saved with up to {self.monitor.cfg["retention_minutes"]} minutes of available logs and checks. Capture continues after reconnection.')
             self.send(payload)
             with self.lock:
                 self.cfg['sent'][key] = 'Handed to HA'
