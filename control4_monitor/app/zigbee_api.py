@@ -27,6 +27,14 @@ class AccessFailure(Exception):
     """Safe message only; never retain upstream exception text or responses."""
 
 
+class AuthorizationFailure(AccessFailure):
+    pass
+
+
+class CertificateFailure(AccessFailure):
+    pass
+
+
 def classify_server(row):
     if not isinstance(row, dict):
         return 'unknown'
@@ -102,7 +110,7 @@ def connection(host, pin=None):
         client.connect()
         fingerprint = hashlib.sha256(client.sock.getpeercert(binary_form=True)).hexdigest()
         if pin and not secrets.compare_digest(fingerprint, pin):
-            raise AccessFailure('Director certificate changed; verify it before reconnecting')
+            raise CertificateFailure('Director certificate changed; verify it before reconnecting')
         return client, fingerprint
     except Exception:
         client.close()
@@ -118,7 +126,7 @@ def get_json(host, pin, token, path):
         response = client.getresponse()
         data = response.read(MAX_RESPONSE + 1)
         if response.status in (401, 403):
-            raise AccessFailure('Control4 diagnostic authorization expired or was denied')
+            raise AuthorizationFailure('Control4 diagnostic authorization expired or was denied')
         if response.status != 200 or len(data) > MAX_RESPONSE:
             raise AccessFailure('Director did not return a bounded diagnostic response')
         return json.loads(data)
@@ -164,6 +172,7 @@ class ZigbeeAPI:
         self.token, self.refresh_at = None, 0
         self.servers, self.mapping = {}, {}
         self.last_poll = None
+        self.last_error = None
         self.state = 'Connecting' if self.cfg.get('enabled') else 'Not connected'
 
     def status(self):
@@ -171,6 +180,7 @@ class ZigbeeAPI:
             return dict(enabled=bool(self.cfg.get('enabled')), state=self.state,
                         director=self.cfg.get('director'), last_poll=self.last_poll,
                         interval_seconds=INTERVAL, mappings=dict(self.mapping),
+                        last_error=self.last_error,
                         servers=[dict(id=key, name=value.get('name', ''),
                                       state=classify_server(value), channel=value.get('zserverChannel'))
                                  for key,value in self.servers.items()])
@@ -291,8 +301,26 @@ class ZigbeeAPI:
         with self.lock:
             self.mapping, self.servers = mapping, servers
             self.last_poll = now
+            self.last_error = None
             self.state = ('Connected; checking every 30 seconds' if len(mapping) == len(devices)
                           else 'Connected; review controller mappings below')
+
+    def poll_failed(self, error):
+        """A transport blip is not token expiry or a controller failure."""
+        kind = type(error).__name__
+        auth_failed = isinstance(error, AuthorizationFailure) or kind in ('Unauthorized','BadToken','BadCredentials')
+        if auth_failed:
+            self.token, self.refresh_at = None, 0
+        delay = 300 if isinstance(error, CertificateFailure) or kind in ('Unauthorized','BadToken','BadCredentials') else INTERVAL
+        with self.lock:
+            self.last_error = dict(type=kind, at=time.time())
+            self.state = f'Live check failed ({kind}); retrying in {delay} seconds. Last readings expire after 75 seconds.'
+        if isinstance(error, CertificateFailure):
+            for device in self.controllers():
+                self.monitor.zigbee.set_live(device.id, 'unknown', time.time())
+        # Keep the original observation timestamp. The health model expires it;
+        # replacing it with "unknown now" both hides brief drops and delays recovery.
+        return delay
 
     def worker(self):
         while not self.monitor.stop.is_set():
@@ -301,13 +329,7 @@ class ZigbeeAPI:
                 with self.operation:
                     try:
                         self._poll()
-                    except Exception:
-                        # An API/cloud failure means unknown, never a confirmed radio outage.
-                        self.token, self.refresh_at = None, 0
-                        with self.lock:
-                            self.state = 'Live access unavailable; retrying in five minutes. Reconnect if sign-in expired.'
-                        for device in self.controllers():
-                            self.monitor.zigbee.set_live(device.id, 'unknown', time.time())
-                        delay = 300
+                    except Exception as error:
+                        delay = self.poll_failed(error)
             if self.monitor.stop.wait(delay):
                 return

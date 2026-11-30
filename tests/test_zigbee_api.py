@@ -11,7 +11,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'control4_monitor'/'ap
 from core import load_options
 from main import Monitor
 from zigbee import ZigbeeHealth
-from zigbee_api import classify_server, match_controllers, AccessFailure, NETWORK_PATH, connection, get_json, MAX_RESPONSE
+from zigbee_api import classify_server, match_controllers, AccessFailure, AuthorizationFailure, CertificateFailure, NETWORK_PATH, connection, get_json, MAX_RESPONSE
 
 
 def running(server_id=101):
@@ -161,3 +161,37 @@ class LiveZigbeeTests(unittest.TestCase):
                 with self.assertRaises(AccessFailure) as error:get_json('192.0.2.10','a'*64,'private token','/api/v1/zigbee')
                 self.assertNotIn('private token',str(error.exception))
             self.assertTrue(all(call.args[0]=='GET' for call in client.request.call_args_list))
+
+    def test_transient_poll_error_keeps_token_and_original_timestamp_until_stale(self):
+        import http.client
+        self.connect()
+        token=self.api.token
+        with patch('zigbee_api.time.time',return_value=self.start+30):
+            self.assertEqual(self.api.poll_failed(http.client.RemoteDisconnected('private token')),30)
+        self.assertEqual(self.api.token,token)
+        status=self.monitor.zigbee.status(self.device.id,self.start+40)
+        self.assertEqual(status['state'],'working')
+        self.assertEqual(status['checked_at'],self.start)
+        self.assertEqual(self.monitor.zigbee.status(self.device.id,self.start+76)['state'],'unknown')
+        self.assertNotIn('private token',json.dumps(self.api.status()))
+        self.assertEqual(self.monitor.store.incidents(),[])
+        self.poll(running(),80)
+        self.assertIsNone(self.api.last_error)
+        self.assertEqual(self.monitor.zigbee.status(self.device.id,self.start+80)['state'],'working')
+
+    def test_only_authorization_failure_invalidates_token_and_bad_certificate_is_unknown(self):
+        self.connect()
+        self.api.poll_failed(AuthorizationFailure('expired'))
+        self.assertIsNone(self.api.token)
+        self.assertEqual(self.api.poll_failed(CertificateFailure('changed')),300)
+        self.assertEqual(self.monitor.zigbee.status(self.device.id)['state'],'unknown')
+
+    def test_manual_mapping_survives_restart_when_inventory_cannot_be_read(self):
+        self.connect()
+        with patch('zigbee_api.get_json',side_effect=[[running()],OSError('inventory unavailable')]):
+            self.api.configure(dict(action='map',mappings={self.device.id:101}))
+        restarted=type(self.api)(self.monitor,self.directory)
+        with patch('zigbee_api.authorize',new=AsyncMock(return_value=('private account token','new token',self.start+1000))), \
+             patch('zigbee_api.get_json',side_effect=[[running()],OSError('inventory unavailable')]):
+            restarted._poll()
+        self.assertEqual(restarted.mapping,{self.device.id:101})

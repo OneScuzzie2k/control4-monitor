@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.1
+
+- Retry ordinary live API failures after 30 seconds without discarding valid
+  authorization. Keep the original last-reading timestamp and expire it normally.
+- Report safe error types so a transport error is distinguishable from an expired
+  login. Certificate changes still reject access and show unknown immediately.
+- Verify manual controller mappings persist when network inventory is unavailable.
+
 ## 0.9.0
 
 - Add read-only live Zigbee service checks through the Director API every 30 seconds.
