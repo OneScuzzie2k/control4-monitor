@@ -87,6 +87,24 @@ class StoreTests(unittest.TestCase):
         self.assertIn("b", [r["device"] for r in records])
         self.assertFalse(any(r["payload"].get("old") for r in records))
 
+    def test_clear_preserves_buffer_new_incidents_and_unique_ids_after_restart(self):
+        self.store.add('a', 'syslog', {'message': 'keep rolling logs'})
+        first = self.store.incident('a', 'old capture', manual=True)
+        newer = self.store.incident('b', 'arrived during confirmation', manual=True)
+        self.assertEqual(self.store.clear_incidents([first]), 1)
+        self.assertEqual([i['id'] for i in self.store.incidents()], [newer])
+        with self.assertRaises(KeyError):
+            self.store.export(first)
+        self.assertEqual(self.store.db.execute('SELECT COUNT(*) FROM evidence WHERE incident=?', (first,)).fetchone()[0], 0)
+        self.store.clear_incidents([newer])
+        self.store.close()
+        self.store = Store(self.path, self.cfg)
+        self.assertEqual(len(self.store.records()), 1)
+        self.assertGreater(self.store.incident('a', 'new capture'), newer)
+        for invalid in (None, [], [True], [-1], ['1']):
+            with self.assertRaises(ValueError):
+                self.store.clear_incidents(invalid)
+
     def test_long_outage_recovery_adds_fresh_capture(self):
         now = time.time()
         incident = self.store.incident("a", "lost", now)
@@ -179,6 +197,24 @@ class WebTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as error:
             urllib.request.urlopen(self.url + "/api/export?incident=bad")
         self.assertEqual(error.exception.code, 404)
+
+    def test_clear_api_requires_confirmation_and_request_header(self):
+        incident = self.m.store.incident('test', 'synthetic capture')
+        for headers, payload, expected in (
+                ({}, {'confirm': True, 'ids': [incident]}, 403),
+                ({'X-Control4-Monitor': '1'}, {'ids': [incident]}, 400)):
+            req = urllib.request.Request(self.url + '/api/incidents/clear',
+                data=json.dumps(payload).encode(), headers=headers)
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(req)
+            self.assertEqual(error.exception.code, expected)
+            self.assertEqual(len(self.m.store.incidents()), 1)
+        req = urllib.request.Request(self.url + '/api/incidents/clear',
+            data=json.dumps({'confirm': True, 'ids': [incident]}).encode(),
+            headers={'X-Control4-Monitor': '1'})
+        with urllib.request.urlopen(req) as response:
+            self.assertEqual(json.load(response), {'cleared': 1})
+        self.assertEqual(self.m.store.incidents(), [])
 
     def test_ingress_rejects_direct_connections_even_with_spoofed_header(self):
         self.server.RequestHandlerClass = make_handler(self.m, True)

@@ -400,7 +400,7 @@ def make_handler(monitor, supervisor_mode=True):
                 return
             # A cross-origin page cannot send this header without a CORS preflight.
             if self.headers.get("X-Control4-Monitor") != "1" or self.path not in (
-                    "/api/capture", "/api/devices", "/api/discover", "/api/log-connection", "/api/control4-logs", "/api/notifications", "/api/zigbee"):
+                    "/api/capture", "/api/devices", "/api/discover", "/api/log-connection", "/api/control4-logs", "/api/notifications", "/api/zigbee", "/api/incidents/clear"):
                 self.send_error(403)
                 return
             try:
@@ -410,6 +410,11 @@ def make_handler(monitor, supervisor_mode=True):
                 payload = json.loads(self.rfile.read(length))
                 if not isinstance(payload, dict):
                     raise ValueError("Expected a JSON object")
+                if self.path == "/api/incidents/clear":
+                    if payload.get('confirm') is not True:
+                        raise ValueError("Confirm clearing the saved incidents")
+                    self.json_response({'cleared': monitor.store.clear_incidents(payload.get('ids'))})
+                    return
                 if self.path == "/api/zigbee":
                     try:
                         self.json_response(monitor.zigbee_api.configure(payload))

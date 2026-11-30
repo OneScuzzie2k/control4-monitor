@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.2
+
+- Add Clear incidents to the Incidents view, with explicit deletion confirmation.
+  Remove the selected history and captured evidence while keeping rolling logs,
+  settings and incidents that arrive after the confirmation was opened.
+- Keep incident IDs unique after clearing so future phone alerts are not suppressed.
+
 ## 0.9.1
 
 - Retry ordinary live API failures after 30 seconds without discarding valid

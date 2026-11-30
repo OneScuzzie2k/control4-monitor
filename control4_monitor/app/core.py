@@ -126,6 +126,7 @@ class Store:
                 id INTEGER PRIMARY KEY, incident INTEGER NOT NULL, ts REAL NOT NULL,
                 device TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS evidence_incident ON evidence(incident);
+            CREATE TABLE IF NOT EXISTS store_state (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
         """)
         # A restart is an observation gap, not proof that an open outage recovered.
         self.prune()
@@ -178,11 +179,15 @@ class Store:
                 (device, trigger, now)).fetchone()
             if existing:
                 return existing["id"]
-            cur = self.db.execute(
-                "INSERT INTO incidents(ts,device,reason,capture_until,trigger) VALUES(?,?,?,?,?)",
-                (now, device, reason, now + self.cfg["incident_post_minutes"] * 60,
+            # Never reuse IDs after clearing: notification deduplication retains them.
+            previous = self.db.execute("SELECT value FROM store_state WHERE key='incident_id'").fetchone()
+            latest = self.db.execute("SELECT COALESCE(MAX(id),0) FROM incidents").fetchone()[0]
+            incident_id = max(previous[0] if previous else 0, latest) + 1
+            self.db.execute("INSERT OR REPLACE INTO store_state(key,value) VALUES('incident_id',?)", (incident_id,))
+            self.db.execute(
+                "INSERT INTO incidents(id,ts,device,reason,capture_until,trigger) VALUES(?,?,?,?,?,?)",
+                (incident_id, now, device, reason, now + self.cfg["incident_post_minutes"] * 60,
                  trigger))
-            incident_id = cur.lastrowid
             self.db.execute("""INSERT INTO evidence(incident,ts,device,kind,payload)
                 SELECT ?,ts,device,kind,payload FROM records WHERE ts>=? AND ts<=? ORDER BY id""",
                 (incident_id, now - self.cfg["retention_minutes"] * 60, now))
@@ -234,6 +239,19 @@ class Store:
     def incidents(self):
         with self.lock:
             return [dict(r) for r in self.db.execute("SELECT * FROM incidents ORDER BY id DESC")]
+
+    def clear_incidents(self, ids):
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 100 or any(type(i) is not int or i < 1 for i in ids):
+            raise ValueError("Choose the saved incidents to clear")
+        with self.lock, self.db:
+            # Preserve the high-water mark for databases created before this feature.
+            latest = self.db.execute("SELECT COALESCE(MAX(id),0) FROM incidents").fetchone()[0]
+            self.db.execute("INSERT INTO store_state(key,value) VALUES('incident_id',?) "
+                            "ON CONFLICT(key) DO UPDATE SET value=MAX(value,excluded.value)", (latest,))
+            placeholders = ','.join('?' for _ in ids)
+            self.db.execute(f"DELETE FROM evidence WHERE incident IN ({placeholders})", ids)
+            result = self.db.execute(f"DELETE FROM incidents WHERE id IN ({placeholders})", ids)
+            return result.rowcount
 
     def export(self, incident_id=None):
         with self.lock:

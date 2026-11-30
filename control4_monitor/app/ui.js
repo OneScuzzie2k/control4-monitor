@@ -2,6 +2,7 @@
 const $ = id => document.getElementById(id);
 const time = ts => ts ? new Date(ts * 1000).toLocaleString() : 'Never';
 let paused = false, refreshing = false, names = {}, devices = [], editing = null, removing = null, detailId = null, deviceStatus = [], notificationStatus = {}, zigbeeStatus = {};
+let incidentIds = [], clearingIncidentIds = [];
 function el(tag, text, cls) {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
@@ -82,6 +83,8 @@ async function refresh() {
       request('api/status'), request('api/devices'), request('api/incidents')
     ]);
     devices = config.devices;
+    incidentIds = incidents.map(incident => incident.id);
+    $('clearIncidents').disabled = !incidentIds.length;
     deviceStatus = status.devices;
     notificationStatus = status.notifications || {};
     zigbeeStatus = status.zigbee_api || {};
@@ -166,6 +169,22 @@ $('deviceForm').addEventListener('submit', async event => {
   finally { $('saveDevice').disabled = false; }
 });
 $('cancelRemove').addEventListener('click', () => $('removeDialog').close());
+$('clearIncidents').addEventListener('click', () => {
+  clearingIncidentIds = [...incidentIds];
+  $('clearIncidentsText').textContent = `Permanently delete these ${clearingIncidentIds.length} saved incidents and their captured evidence? Download anything you want to keep first. Active captures in this list will also be removed.`;
+  $('clearIncidentsError').textContent = '';
+  $('clearIncidentsDialog').showModal();
+});
+$('cancelClearIncidents').addEventListener('click', () => $('clearIncidentsDialog').close());
+$('confirmClearIncidents').addEventListener('click', async () => {
+  $('confirmClearIncidents').disabled = true;
+  try {
+    await request('api/incidents/clear', {confirm: true, ids: clearingIncidentIds});
+    $('clearIncidentsDialog').close();
+    paused = false; $('pause').textContent = 'Pause updates'; await refresh();
+  } catch (error) { $('clearIncidentsError').textContent = error.message; }
+  finally { $('confirmClearIncidents').disabled = false; }
+});
 $('confirmRemove').addEventListener('click', async () => {
   try { await request('api/devices', {action: 'remove', id: removing}); $('removeDialog').close(); paused = false; $('pause').textContent = 'Pause updates'; await refresh(); }
   catch (error) { $('error').textContent = error.message; }
