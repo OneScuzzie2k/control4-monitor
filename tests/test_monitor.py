@@ -238,7 +238,8 @@ class SyslogTests(unittest.TestCase):
                 self.assertTrue(m.syslog_state.startswith("listening"), m.syslog_state)
                 sender.sendto(b"<3>test zigbee error", ("127.0.0.1", 5514))
                 deadline = time.monotonic() + 3
-                while not m.store.records() and time.monotonic() < deadline:
+                # The receiver commits the record before updating its status.
+                while (not m.store.records() or m.snapshot()['devices'][0]['last_syslog'] is None) and time.monotonic() < deadline:
                     time.sleep(0.01)
                 record = m.store.records()[0]
                 self.assertEqual(record["kind"], "syslog")

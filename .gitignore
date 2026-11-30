@@ -9,6 +9,7 @@ devices.json
 log_credentials.json
 control4_log_connections.json
 notifications.json
+zigbee_credentials.json
 *.db
 *.db-*
 *.sqlite*

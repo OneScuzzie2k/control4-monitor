@@ -4,15 +4,19 @@ A Home Assistant add-on for watching Control4 controllers and touchscreens and
 preserving evidence when something drops out. Configure your own device IPs in
 Home Assistant. This repository contains generic code only.
 
-**Experimental v0.8.0.** Network monitoring, Control4 management log streams,
-syslog receiving and optional SFTP collection are implemented. Zigbee status is
-inferred conservatively from timestamped native radio logs; there is no active
-radio health query. CPU/memory statistics are not measured. Network monitoring requires no Control4 credentials; SFTP requires
+**Experimental v0.9.0.** Network monitoring, live Zigbee service checks, Control4 management log streams,
+syslog receiving and optional SFTP collection are implemented. Live Zigbee checks
+use the Director API; radio logs provide additional fault evidence.
+CPU/memory statistics are not measured. Network monitoring requires no Control4 credentials; SFTP requires
 a valid account, readable log files and an available SFTP subsystem.
 
 ## Features
 
-- Separate network and Zigbee status for controllers. Recent successful radio
+- Live Zigbee service checks every 30 seconds, with explicit disabled and unknown
+  states and a two-minute confirmation period for failures. Running means the
+  Director reports the server and access point running, not that every remote
+  has been tested end to end. Recent radio transport errors remain visible.
+- Separate network and Zigbee status for controllers. Without live access, recent successful radio
   messages verify activity for five minutes; quiet logs show unknown. Error-only
   controller logging may provide no success messages, even when Zigbee works.
 - Save Zigbee evidence at the first fault. Notify the configured phone only for
@@ -138,6 +142,33 @@ only marked recovered after healthy observations; a restart does not imply recov
 **Healthy IP checks do not prove Director, Zigbee, a remote or a touchscreen UI
 is functioning.** For that symptom, press **Save incident** on the relevant device
 before restarting it, and obtain Control4 diagnostics if available.
+
+## Live Zigbee connection
+
+Open **Live Zigbee**, choose the main Director, and enter your normal Control4 app
+account. Confirm storage of its renewable account token on HA, then connect.
+The password is used for sign-in and is not saved. The account token stays in
+`/data/zigbee_credentials.json` (mode 0600), outside status responses and evidence
+exports. HA backups may contain it. Director tokens stay in memory and are renewed
+through Control4's cloud service. If account access expires or is revoked, reconnect
+in the form. **Disconnect account** clears the saved token.
+
+Controller certificates are pinned on first contact. Changed certificates are
+rejected before sending authorization. The Director is restricted to a configured
+controller IP. The add-on only sends bounded GET requests to its Zigbee and network
+inventory endpoints; it does not reset counters, change channels or restart services.
+
+Every 30 seconds the app maps Director IDs to configured controllers using exact IP
+addresses. Review missing mappings in the form using Composer IDs; duplicate model
+names are never used to guess. Disabled Zigbee services show **Disabled**, not failed.
+Stopped enabled services save evidence immediately and must remain stopped across
+fresh checks for at least two minutes before a phone alert. API or cloud failures
+mean **Unknown** and break the confirmation period. Readings expire after 75 seconds.
+
+**Running** means the Director reports its Zigbee server and access point running.
+It does not verify every remote, RF path, or button press. Fresh radio error logs
+can still show a fault while those processes run. The dashboard is a controller
+service monitor, not a reproduction of Composer's per-node signal/health grading.
 
 ## Mobile outage notifications
 

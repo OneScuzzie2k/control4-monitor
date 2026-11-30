@@ -1,7 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const time = ts => ts ? new Date(ts * 1000).toLocaleString() : 'Never';
-let paused = false, refreshing = false, names = {}, devices = [], editing = null, removing = null, detailId = null, deviceStatus = [], notificationStatus = {};
+let paused = false, refreshing = false, names = {}, devices = [], editing = null, removing = null, detailId = null, deviceStatus = [], notificationStatus = {}, zigbeeStatus = {};
 function el(tag, text, cls) {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
@@ -21,7 +21,7 @@ async function request(path, payload) {
 function pair(dl, label, value) { dl.append(el('dt', label), el('dd', value)); }
 function zigbeeBadge(d) {
   const state = d.zigbee?.state || 'unknown';
-  const labels = {working: 'Activity verified', brief_fault: 'Checking fault', fault: 'Prolonged fault', unknown: 'Unknown'};
+  const labels = {working: d.zigbee?.source === 'control4_api' ? 'Running' : 'Activity verified', disabled:'Disabled', brief_fault: 'Checking fault', fault: 'Prolonged fault', unknown: 'Unknown'};
   return el('span', 'Zigbee: ' + labels[state], 'badge ' + ({working:'healthy',fault:'unreachable',brief_fault:'degraded'}[state] || 'unknown'));
 }
 function button(text, action, cls = 'secondary') {
@@ -55,6 +55,8 @@ function renderDetails() {
   pair($('detailData'), 'Last check', time(d.last_sample));
   if (d.zigbee) {
     pair($('detailData'), 'Zigbee evidence', d.zigbee.description);
+    if (d.zigbee.checked_at) pair($('detailData'), 'Live Zigbee check', time(d.zigbee.checked_at));
+    if (d.zigbee.channel > 0) pair($('detailData'), 'Zigbee channel', d.zigbee.channel);
     pair($('detailData'), 'Last Zigbee success', time(d.zigbee.last_success));
     pair($('detailData'), 'Last Zigbee fault', time(d.zigbee.last_fault));
   }
@@ -82,6 +84,7 @@ async function refresh() {
     devices = config.devices;
     deviceStatus = status.devices;
     notificationStatus = status.notifications || {};
+    zigbeeStatus = status.zigbee_api || {};
     names = Object.fromEntries(devices.map(d => [d.id, d.name]));
     $('service').textContent = `Buffer: ${status.retention_minutes} minutes · Syslog: ${status.syslog} · MQTT: ${status.mqtt} · Last check: ${time(status.last_cycle)}`;
     $('statTotal').textContent = status.devices.length;
@@ -269,4 +272,57 @@ $('testNotifications').addEventListener('click', async () => {
     $('notificationState').textContent = result.state; $('notificationError').textContent = '';
   } catch (error) { $('notificationError').textContent = error.message; }
   finally { $('testNotifications').disabled = false; }
+});
+
+function renderZigbeeMappings() {
+  $('zigbeeMappingRows').replaceChildren();
+  $('zigbeeMappings').hidden = !zigbeeStatus.enabled;
+  $('zigbeeConnectionState').textContent = zigbeeStatus.state || 'Not connected';
+  if (!zigbeeStatus.enabled) return;
+  for (const d of devices.filter(item => item.kind === 'controller')) {
+    const label = el('label', undefined, 'field');
+    label.append(el('span', d.name + ' · ' + d.host));
+    const select = el('select'); select.dataset.device = d.id;
+    const empty = el('option', 'Not mapped'); empty.value = ''; select.append(empty);
+    for (const server of zigbeeStatus.servers || []) {
+      const option = el('option', `${server.id} · ${server.name} · ${server.state}${server.channel > 0 ? ' · channel ' + server.channel : ''}`);
+      option.value = server.id; select.append(option);
+    }
+    select.value = zigbeeStatus.mappings?.[d.id] || '';
+    label.append(select); $('zigbeeMappingRows').append(label);
+  }
+}
+$('zigbeeSettings').addEventListener('click', () => {
+  $('zigbeeDirector').replaceChildren();
+  const empty = el('option', 'Choose your main Director'); empty.value = ''; $('zigbeeDirector').append(empty);
+  for (const d of devices.filter(item => item.kind === 'controller')) {
+    const option = el('option', d.name + ' · ' + d.host); option.value = d.id; $('zigbeeDirector').append(option);
+  }
+  $('zigbeeDirector').value = zigbeeStatus.director || '';
+  $('zigbeePassword').value = ''; $('zigbeeConsent').checked = false;
+  $('zigbeeError').textContent = ''; renderZigbeeMappings(); $('zigbeeDialog').showModal();
+});
+$('closeZigbee').addEventListener('click', () => $('zigbeeDialog').close());
+$('zigbeeDialog').addEventListener('close', () => { $('zigbeePassword').value = ''; });
+$('zigbeeForm').addEventListener('submit', async event => {
+  event.preventDefault(); $('connectZigbee').disabled = true; $('zigbeeError').textContent = '';
+  const payload = {action:'connect', director:$('zigbeeDirector').value, email:$('zigbeeEmail').value.trim(),
+    password:$('zigbeePassword').value, consent:$('zigbeeConsent').checked};
+  $('zigbeePassword').value = ''; $('zigbeeConnectionState').textContent = 'Checking account and live Zigbee access…';
+  try {
+    zigbeeStatus = await request('api/zigbee', payload);
+    await refresh(); renderZigbeeMappings();
+  } catch (error) { $('zigbeeError').textContent = error.message; $('zigbeeConnectionState').textContent = 'Connection not saved'; }
+  finally { payload.password = ''; $('connectZigbee').disabled = false; }
+});
+$('saveZigbeeMappings').addEventListener('click', async () => {
+  const mappings = {};
+  for (const select of $('zigbeeMappingRows').querySelectorAll('select'))
+    if (select.value) mappings[select.dataset.device] = Number(select.value);
+  try { zigbeeStatus = await request('api/zigbee', {action:'map',mappings}); await refresh(); renderZigbeeMappings(); }
+  catch (error) { $('zigbeeError').textContent = error.message; }
+});
+$('disconnectZigbee').addEventListener('click', async () => {
+  try { zigbeeStatus = await request('api/zigbee', {action:'disconnect'}); await refresh(); renderZigbeeMappings(); }
+  catch (error) { $('zigbeeError').textContent = error.message; }
 });

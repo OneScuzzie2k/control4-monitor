@@ -32,6 +32,19 @@ class ZigbeeHealth:
     def __init__(self):
         self.lock = threading.RLock()
         self.observations = {}
+        self.live = {}
+
+    def clear_live(self):
+        with self.lock:
+            self.live.clear()
+
+    def set_live(self, device, state, stamp, **details):
+        with self.lock:
+            previous = self.live.get(device, {})
+            since = previous.get('fault_since') if (state == 'failure' and
+                previous.get('state') == 'failure' and 0 <= stamp-previous.get('checked_at',0) <= 75) else None
+            self.live[device] = dict(details, state=state, checked_at=stamp,
+                                    fault_since=(since if since is not None else stamp) if state == 'failure' else None)
 
     def observe(self, device, message, now=None):
         signal = log_signal(message, time.time() if now is None else now)
@@ -53,7 +66,7 @@ class ZigbeeHealth:
                 value['last_fault'] = stamp
             return kind, stamp
 
-    def status(self, device, now=None):
+    def _log_status(self, device, now=None):
         now = time.time() if now is None else now
         with self.lock:
             value = dict(self.observations.get(device, {}))
@@ -72,3 +85,32 @@ class ZigbeeHealth:
         return dict(value, state=state, description=description,
                     confirm_seconds=CONFIRM_SECONDS, last_success=success, last_fault=fault,
                     fault_since=since)
+
+    def status(self, device, now=None):
+        now = time.time() if now is None else now
+        logs = self._log_status(device, now)
+        with self.lock:
+            live = dict(self.live.get(device, {}))
+        if not live:
+            return logs
+        base = dict(logs, source='control4_api', checked_at=live['checked_at'],
+                    director_id=live.get('director_id'), channel=live.get('channel'))
+        if not 0 <= now-live['checked_at'] <= 75 or live['state'] == 'unknown':
+            return base | dict(state='unknown', description='Live Zigbee query unavailable or controller not mapped', fault_since=None)
+        if live['state'] == 'disabled':
+            return base | dict(state='disabled', description='Zigbee is disabled in the Control4 configuration', fault_since=None)
+        if live['state'] == 'failure':
+            prolonged = live['checked_at'] - live['fault_since'] >= CONFIRM_SECONDS
+            return base | dict(state='fault' if prolonged else 'brief_fault',
+                description='Live queries report stopped Zigbee services' + (' for at least two minutes' if prolonged else '; waiting to see whether it persists'),
+                fault_since=live['fault_since'], last_fault=live['checked_at'])
+        if live['state'] == 'running':
+            # Running daemons must not erase a fresh physical-radio transport error.
+            if logs['state'] in ('brief_fault','fault'):
+                return base | dict(description=logs['description'] + '; live services report Running')
+            description = 'Live query: Zigbee server and access point report Running'
+            if logs.get('last_fault',0) and logs.get('last_fault',0) > (logs.get('last_success') or 0):
+                description += '; earlier radio fault recovery is unverified'
+            return base | dict(state='working', description=description, fault_since=None,
+                               last_success=live['checked_at'])
+        return base | dict(state='unknown', description='Unrecognized live Zigbee status')

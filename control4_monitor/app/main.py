@@ -23,6 +23,7 @@ from logreader import LogReader
 from control4logs import Control4Logs
 from notifications import Notifications
 from zigbee import ZigbeeHealth
+from zigbee_api import ZigbeeAPI, AccessFailure
 
 
 def device_options(device):
@@ -105,6 +106,7 @@ class Monitor:
         self.log_reader = LogReader(self, data_dir)
         self.control4_logs = Control4Logs(self, data_dir)
         self.zigbee = ZigbeeHealth()
+        self.zigbee_api = ZigbeeAPI(self, data_dir)
         self.notifications = Notifications(self, data_dir)
 
     def device_config(self):
@@ -152,6 +154,7 @@ class Monitor:
             return self.device_config()
 
     def snapshot(self):
+        zigbee_api = self.zigbee_api.status()
         log_states = {d.id: self.log_reader.status(d.id) for d in list(self.devices)}
         control4_states = {d.id: self.control4_logs.status(d.id) for d in list(self.devices)}
         zigbee_states = {d.id: self.zigbee.status(d.id) for d in list(self.devices) if d.kind == 'controller'}
@@ -162,6 +165,7 @@ class Monitor:
                         retention_minutes=self.cfg["retention_minutes"],
                         interval_seconds=self.cfg["interval_seconds"],
                         notifications=self.notifications.status(),
+                        zigbee_api=zigbee_api,
                         notice="Reachability and TCP checks do not measure Zigbee or prove Director is functioning.")
 
     async def sample(self, device):
@@ -396,7 +400,7 @@ def make_handler(monitor, supervisor_mode=True):
                 return
             # A cross-origin page cannot send this header without a CORS preflight.
             if self.headers.get("X-Control4-Monitor") != "1" or self.path not in (
-                    "/api/capture", "/api/devices", "/api/discover", "/api/log-connection", "/api/control4-logs", "/api/notifications"):
+                    "/api/capture", "/api/devices", "/api/discover", "/api/log-connection", "/api/control4-logs", "/api/notifications", "/api/zigbee"):
                 self.send_error(403)
                 return
             try:
@@ -406,6 +410,14 @@ def make_handler(monitor, supervisor_mode=True):
                 payload = json.loads(self.rfile.read(length))
                 if not isinstance(payload, dict):
                     raise ValueError("Expected a JSON object")
+                if self.path == "/api/zigbee":
+                    try:
+                        self.json_response(monitor.zigbee_api.configure(payload))
+                    except (ValueError, AccessFailure) as error:
+                        self.json_response({'error':str(error)},400)
+                    except Exception:
+                        self.json_response({'error':'Live Zigbee connection failed; check Director availability and Control4 sign-in.'},400)
+                    return
                 if self.path == "/api/notifications":
                     try:
                         value = monitor.notifications.test() if payload.get('action') == 'test' else monitor.notifications.configure(payload)
@@ -527,6 +539,7 @@ def main():
     workers = [threading.Thread(target=server.serve_forever, daemon=True),
                threading.Thread(target=monitor.log_reader.worker, daemon=True),
                threading.Thread(target=monitor.control4_logs.worker, daemon=True),
+               threading.Thread(target=monitor.zigbee_api.worker, daemon=True),
                threading.Thread(target=monitor.notifications.worker, daemon=True)]
     if cfg["syslog_enabled"]:
         workers.append(threading.Thread(target=monitor.syslog_worker, daemon=True))

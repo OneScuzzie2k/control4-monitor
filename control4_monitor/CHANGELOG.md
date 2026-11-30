@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.0
+
+- Add read-only live Zigbee service checks through the Director API every 30 seconds.
+- Connect with a normal Control4 account; save only its renewable token privately
+  on HA with consent. Passwords and Director tokens are not persisted or exported.
+- Match controllers by exact IP, with a UI for reviewing missing mappings.
+- Distinguish running, disabled, unknown and prolonged service failures. Require
+  two minutes of fresh failing observations before a phone alert; save logs first.
+- Preserve recent radio transport faults even if services still report Running.
+- Treat cloud/API failures and stale readings as unknown, never as radio failures.
+
 ## 0.8.0
 
 - Show separate network and Zigbee evidence on controller cards and details.

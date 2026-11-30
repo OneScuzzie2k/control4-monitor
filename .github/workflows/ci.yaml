@@ -17,4 +17,4 @@ jobs:
       - name: Build add-on container
         run: docker build -t control4-monitor:test control4_monitor
       - name: Verify runtime dependencies and ICMP
-        run: docker run --rm control4-monitor:test sh -c 'python -c "import paho.mqtt.client; import paramiko; import main" && ping -c 1 127.0.0.1'
+        run: docker run --rm control4-monitor:test sh -c 'python -c "import paho.mqtt.client; import paramiko; import pyControl4.account; import main" && ping -c 1 127.0.0.1'
