@@ -9,6 +9,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 import urllib.request
+from zigbee import CONFIRM_SECONDS as ZIGBEE_CONFIRM_SECONDS
 
 CONFIRM_SECONDS = 60
 
@@ -46,7 +47,7 @@ class Notifications:
         with self.lock:
             return dict(enabled=self.cfg['enabled'], configured=bool(self.cfg['url']),
                         state=self.state, last_handoff=self.last_handoff,
-                        confirm_seconds=CONFIRM_SECONDS)
+                        confirm_seconds=CONFIRM_SECONDS, zigbee_confirm_seconds=ZIGBEE_CONFIRM_SECONDS)
 
     def persist(self):
         temporary = self.path.with_suffix('.tmp')
@@ -107,34 +108,45 @@ class Notifications:
             with self.lock:
                 if (not self.cfg['enabled'] or key in self.cfg['sent'] or
                     incident['ts'] < self.cfg['since'] or not device or
-                    incident['trigger'] != 'network'):
+                    incident['trigger'] not in ('network', 'zigbee')):
                     continue
                 status = states.get(device.id, {})
                 last_sample = status.get('last_sample')
                 fresh = last_sample is not None and 0 <= now-last_sample <= max(30, self.monitor.cfg['interval_seconds']*3)
-                if incident['recovered_at'] is not None or (fresh and status.get('state') == 'healthy' and last_sample >= incident['ts']):
+                zigbee = self.monitor.zigbee.status(device.id, now)
+                radio_incident = incident['trigger'] == 'zigbee'
+                recovered = (zigbee.get('last_success') is not None and
+                             zigbee['last_success'] >= incident['ts']) if radio_incident else (
+                             fresh and status.get('state') == 'healthy' and last_sample >= incident['ts'])
+                if incident['recovered_at'] is not None or recovered:
                     self.cfg['sent'][key] = 'Suppressed: controller recovered or remained reachable'
                     self.persist()
                     continue
                 # A log reader disconnect is not proof that its controller is offline.
                 # Wait beyond probe debounce, and recheck fresh network observations.
-                offline_since = status.get('unreachable_since')
-                if (now-incident['ts'] < CONFIRM_SECONDS or not fresh or status.get('state') != 'unreachable' or
-                    offline_since is None or now-offline_since < CONFIRM_SECONDS):
-                    continue
+                if radio_incident:
+                    if zigbee['state'] != 'fault':
+                        continue
+                else:
+                    offline_since = status.get('unreachable_since')
+                    if (now-incident['ts'] < CONFIRM_SECONDS or not fresh or status.get('state') != 'unreachable' or
+                        offline_since is None or now-offline_since < CONFIRM_SECONDS):
+                        continue
                 # A stream drop and failed probes can describe the same outage.
-                previous = self.cfg['last_alert'].get(device.id, 0)
+                alert_key = device.id + ':zigbee' if radio_incident else device.id
+                previous = self.cfg['last_alert'].get(alert_key, 0)
                 if 0 <= incident['ts'] - previous < 120:
                     self.cfg['sent'][key] = 'Grouped with recent controller alert'
                     self.persist()
                     continue
+            summary = 'Zigbee faults have continued for at least two minutes' if radio_incident else 'controller offline confirmed'
             payload = dict(event='controller_incident_saved', device_id=device.id, name=device.name,
                 incident_id=incident['id'], trigger=incident['trigger'], reason=incident['reason'],
-                message=f'{device.name}: controller offline confirmed. Incident #{incident["id"]} saved with up to {self.monitor.cfg["retention_minutes"]} minutes of available logs and checks. Capture continues after reconnection.')
+                message=f'{device.name}: {summary}. Incident #{incident["id"]} saved with up to {self.monitor.cfg["retention_minutes"]} minutes of available logs and checks. Capture continues after recovery.')
             self.send(payload)
             with self.lock:
                 self.cfg['sent'][key] = 'Handed to HA'
-                self.cfg['last_alert'][device.id] = incident['ts']
+                self.cfg['last_alert'][alert_key] = incident['ts']
                 keep = {str(i['id']) for i in incidents}
                 self.cfg['sent'] = {k:v for k,v in self.cfg['sent'].items() if k in keep}
                 self.persist()

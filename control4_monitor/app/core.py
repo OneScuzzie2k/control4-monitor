@@ -174,7 +174,7 @@ class Store:
             # Keep one open incident per host, even if the process restarts.
             existing = None if manual else self.db.execute(
                 "SELECT id FROM incidents WHERE device=? AND recovered_at IS NULL AND trigger=? "
-                "AND (trigger IN ('network','management') OR capture_until>=?) ORDER BY id DESC LIMIT 1",
+                "AND (trigger IN ('network','management','zigbee') OR capture_until>=?) ORDER BY id DESC LIMIT 1",
                 (device, trigger, now)).fetchone()
             if existing:
                 return existing["id"]

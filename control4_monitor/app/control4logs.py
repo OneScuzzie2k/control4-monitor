@@ -174,8 +174,18 @@ class Control4Logs:
         now = time.time()
         self.monitor.store.add(device_id, 'device_log', dict(source='control4_management', path=path,
             message=message, possibly_truncated=truncated, collection_time=now), now)
+        signal = self.monitor.zigbee.observe(device_id, message, now) if path in PATHS[:2] else None
+        if signal:
+            kind, stamp = signal
+            if kind == 'failure':
+                self.monitor.store.incident(device_id,
+                    'Zigbee fault observed; sustained failures required for a phone alert', now, trigger='zigbee')
+            else:
+                self.monitor.store.recover(device_id, now, trigger='zigbee')
+            self.monitor.store.add(device_id, 'zigbee', dict(
+                observation=kind, log_time=stamp, **self.monitor.zigbee.status(device_id, now)), now)
         reason = event_reason(message, now)
-        if reason:
+        if reason and not signal:
             self.monitor.store.incident(device_id, reason, now, trigger='device_log')
         with self.monitor.lock:
             if device_id in self.monitor.status:

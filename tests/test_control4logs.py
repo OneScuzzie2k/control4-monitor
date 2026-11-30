@@ -35,6 +35,22 @@ class Control4LogTests(unittest.TestCase):
         self.assertEqual(self.monitor.store.incidents(), [])
         self.assertIsNone(event_reason('ERROR: no timestamp', now))
 
+    def test_radio_faults_group_and_explicit_success_recovers_saved_evidence(self):
+        from test_zigbee import message, FAIL, GOOD
+        now=int(time.time())
+        self.monitor.store.add(self.device_id, 'probe', {'state':'healthy'}, now-3500)
+        for offset in (0,30,60,90,120):
+            with patch('control4logs.time.time',return_value=now+offset):
+                self.reader.record(self.device_id, PATHS[0], message(now+offset,FAIL).encode())
+        incidents=self.monitor.store.incidents()
+        self.assertEqual(len(incidents),1)
+        self.assertEqual(incidents[0]['trigger'],'zigbee')
+        self.assertIsNone(incidents[0]['recovered_at'])
+        with patch('control4logs.time.time',return_value=now+130):
+            self.reader.record(self.device_id, PATHS[0], message(now+130,GOOD).encode())
+        self.assertEqual(self.monitor.store.incidents()[0]['recovered_at'],now+130)
+        self.assertTrue(any(r['kind']=='probe' for r in self.monitor.store.export(incidents[0]['id'])['records']))
+
     def test_routine_error_messages_do_not_fill_incident_history(self):
         stamp = datetime.now(timezone.utc).isoformat(timespec='seconds')
         self.assertIsNone(event_reason(stamp+' host err dhclient suspect value in option - discarded',time.time()))

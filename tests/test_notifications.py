@@ -156,3 +156,39 @@ class NotificationTests(unittest.TestCase):
             self.monitor.status[self.controller.id].update(last_sample=self.alert_time+60)
             self.process(at=self.alert_time+60)
             send.assert_called_once()
+
+    def test_zigbee_alert_requires_repeated_two_minute_fault_and_saves_evidence(self):
+        from test_zigbee import message, FAIL
+        self.enable()
+        start=int(time.time())+1
+        self.monitor.status[self.controller.id]['state']='healthy'
+        self.monitor.store.add(self.controller.id, 'device_log', {'message':'radio evidence'}, start-10)
+        incident=self.monitor.store.incident(self.controller.id, 'radio fault', start, trigger='zigbee')
+        with patch.object(self.notifications,'send') as send:
+            for offset in (0,30,60,90):
+                self.monitor.zigbee.observe(self.controller.id,message(start+offset,FAIL),start+offset)
+            self.process(at=start+119)
+            send.assert_not_called()
+            self.monitor.zigbee.observe(self.controller.id,message(start+120,FAIL),start+120)
+            self.process(at=start+120)
+            send.assert_called_once()
+            payload=send.call_args.args[0]
+            self.assertIn('Zigbee',payload['message'])
+            self.assertNotIn('offline confirmed',payload['message'])
+            self.assertEqual(payload['incident_id'],incident)
+            self.assertTrue(self.monitor.store.export(incident)['records'])
+            self.process(at=start+121)
+            send.assert_called_once()
+
+    def test_brief_or_quiet_zigbee_faults_do_not_notify(self):
+        from test_zigbee import message, FAIL, GOOD
+        self.enable()
+        start=int(time.time())+1
+        self.monitor.store.incident(self.controller.id,'radio fault',start,trigger='zigbee')
+        self.monitor.zigbee.observe(self.controller.id,message(start,FAIL),start)
+        with patch.object(self.notifications,'send') as send:
+            self.process(at=start+300)
+            send.assert_not_called()
+            self.monitor.zigbee.observe(self.controller.id,message(start+301,GOOD),start+301)
+            self.process(at=start+302)
+            send.assert_not_called()

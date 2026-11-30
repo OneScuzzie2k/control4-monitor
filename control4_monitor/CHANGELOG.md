@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.0
+
+- Show separate network and Zigbee evidence on controller cards and details.
+- Verify recent Zigbee activity using successful radio log messages. Show unknown
+  when evidence is old or quiet; never infer recovery from silence or a TCP check.
+- Preserve Zigbee fault evidence immediately, but notify only when fresh repeated
+  faults span at least two minutes, with no gap over 90 seconds or observed recovery.
+- Keep the existing phone destination and distinguish Zigbee fault messages from
+  confirmed controller network outages. Observation windows reset after restart.
+
 ## 0.7.1
 
 - Notify phones only for confirmed network unreachability sustained for a further

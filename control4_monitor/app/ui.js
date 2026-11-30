@@ -19,6 +19,11 @@ async function request(path, payload) {
   return value;
 }
 function pair(dl, label, value) { dl.append(el('dt', label), el('dd', value)); }
+function zigbeeBadge(d) {
+  const state = d.zigbee?.state || 'unknown';
+  const labels = {working: 'Activity verified', brief_fault: 'Checking fault', fault: 'Prolonged fault', unknown: 'Unknown'};
+  return el('span', 'Zigbee: ' + labels[state], 'badge ' + ({working:'healthy',fault:'unreachable',brief_fault:'degraded'}[state] || 'unknown'));
+}
 function button(text, action, cls = 'secondary') {
   const node = el('button', text, cls); node.addEventListener('click', action); return node;
 }
@@ -44,9 +49,15 @@ function renderDetails() {
   if (!d) { if ($('detailDialog').open) $('detailDialog').close(); return; }
   $('detailTitle').textContent = d.name;
   $('detailAddress').textContent = `${d.host} · ${d.kind === 'screen' ? 'Touchscreen' : d.kind === 'network' ? 'Network reference' : 'Controller'}`;
-  $('detailStatus').replaceChildren(el('span', d.state, 'badge ' + d.state));
+  $('detailStatus').replaceChildren(el('span', 'Network: ' + d.state, 'badge ' + d.state));
+  if (d.kind === 'controller') $('detailStatus').append(zigbeeBadge(d));
   $('detailData').replaceChildren();
   pair($('detailData'), 'Last check', time(d.last_sample));
+  if (d.zigbee) {
+    pair($('detailData'), 'Zigbee evidence', d.zigbee.description);
+    pair($('detailData'), 'Last Zigbee success', time(d.zigbee.last_success));
+    pair($('detailData'), 'Last Zigbee fault', time(d.zigbee.last_fault));
+  }
   pair($('detailData'), 'Last device log', d.last_syslog ? time(d.last_syslog) : 'No logs received');
   pair($('detailData'), 'SFTP log reader', d.log_reader?.state || 'Not configured');
   pair($('detailData'), 'Control4 logs', d.control4_logs?.state || 'Not connected');
@@ -75,7 +86,7 @@ async function refresh() {
     $('service').textContent = `Buffer: ${status.retention_minutes} minutes · Syslog: ${status.syslog} · MQTT: ${status.mqtt} · Last check: ${time(status.last_cycle)}`;
     $('statTotal').textContent = status.devices.length;
     $('statHealthy').textContent = status.devices.filter(d => d.state === 'healthy').length;
-    $('statProblems').textContent = status.devices.filter(d => ['degraded','unreachable'].includes(d.state)).length;
+    $('statProblems').textContent = status.devices.filter(d => ['degraded','unreachable'].includes(d.state) || d.zigbee?.state === 'fault').length;
     $('statIncidents').textContent = incidents.length;
     $('deviceHeading').textContent = 'Your devices';
     $('healthSummary').textContent = `Checking every ${status.interval_seconds} seconds`;
@@ -92,7 +103,7 @@ async function refresh() {
         const card = el('article', undefined, 'device-card');
         const top = el('div', undefined, 'device-top'), title = el('div');
         title.append(el('h3', d.name, 'device-title'), el('span', d.host, 'device-address'));
-        top.append(title, el('span', d.state, 'badge ' + d.state));
+        top.append(title, el('span', 'Network: ' + d.state, 'badge ' + d.state));
         const metrics = el('div', undefined, 'compact-metrics');
         const latency = el('div'), services = el('div');
         latency.append(el('span', 'PING', 'metric-label'), el('span', d.checks?.ping ? (d.checks.ping.ok ? d.checks.ping.ms + ' ms' : 'No reply') : '—', 'metric-value'));
@@ -101,7 +112,13 @@ async function refresh() {
         metrics.append(latency, services);
         const actions = el('div', undefined, 'card-actions');
         actions.append(button('View details', () => showDetails(d.id)), button('Save incident', () => saveIncident(d.id)));
-        card.append(top, metrics, actions); grid.append(card);
+        card.append(top, metrics);
+        if (d.kind === 'controller') {
+          const radio = el('div', undefined, 'zigbee-summary');
+          radio.append(zigbeeBadge(d), el('small', d.zigbee?.description || 'No recent verified Zigbee activity'));
+          card.append(radio);
+        }
+        card.append(actions); grid.append(card);
       }
       group.append(grid); $('devices').append(group);
     }
@@ -115,7 +132,7 @@ async function refresh() {
     if (!incidents.length) $('incidents').append(el('p', 'No incidents recorded. Confirmed connection failures will appear here automatically.', 'empty-state'));
     for (const incident of incidents) {
       const row = el('div', undefined, 'card'); row.style.marginBottom = '10px';
-      const outcome = incident.trigger === 'manual' ? 'Manual capture' : ['syslog', 'device_log'].includes(incident.trigger) ? 'Device log capture' : incident.trigger === 'management' ? 'Log collection interrupted · ' + (incident.recovered_at ? 'Reconnected ' + time(incident.recovered_at) : 'Awaiting reconnection') : incident.recovered_at ? 'Recovered ' + time(incident.recovered_at) : 'Recovery not yet observed';
+      const outcome = incident.trigger === 'zigbee' ? 'Zigbee evidence · ' + (incident.recovered_at ? 'Activity resumed ' + time(incident.recovered_at) : 'Recovery unverified; silence does not prove an ongoing fault') : incident.trigger === 'manual' ? 'Manual capture' : ['syslog', 'device_log'].includes(incident.trigger) ? 'Device log capture' : incident.trigger === 'management' ? 'Log collection interrupted · ' + (incident.recovered_at ? 'Reconnected ' + time(incident.recovered_at) : 'Awaiting reconnection') : incident.recovered_at ? 'Recovered ' + time(incident.recovered_at) : 'Recovery not yet observed';
       const capture = incident.capture_until > Date.now()/1000 ? 'Capture active' : 'Capture saved';
       row.append(el('strong', (names[incident.device] || incident.device) + ' · ' + time(incident.ts)),
         el('p', `${incident.reason} · ${outcome} · ${capture}${incident.truncated ? ' · Size limit reached; oldest evidence removed' : ''}`));

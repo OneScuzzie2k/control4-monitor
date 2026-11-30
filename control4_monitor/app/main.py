@@ -22,6 +22,7 @@ from discovery import discover
 from logreader import LogReader
 from control4logs import Control4Logs
 from notifications import Notifications
+from zigbee import ZigbeeHealth
 
 
 def device_options(device):
@@ -103,6 +104,7 @@ class Monitor:
         self.discovery_lock = threading.Lock()
         self.log_reader = LogReader(self, data_dir)
         self.control4_logs = Control4Logs(self, data_dir)
+        self.zigbee = ZigbeeHealth()
         self.notifications = Notifications(self, data_dir)
 
     def device_config(self):
@@ -152,8 +154,9 @@ class Monitor:
     def snapshot(self):
         log_states = {d.id: self.log_reader.status(d.id) for d in list(self.devices)}
         control4_states = {d.id: self.control4_logs.status(d.id) for d in list(self.devices)}
+        zigbee_states = {d.id: self.zigbee.status(d.id) for d in list(self.devices) if d.kind == 'controller'}
         with self.lock:
-            return dict(devices=[dict(s, log_reader=log_states.get(s['id']), control4_logs=control4_states.get(s['id'])) for s in self.status.values()], mqtt=self.mqtt_state,
+            return dict(devices=[dict(s, zigbee=zigbee_states.get(s['id']), log_reader=log_states.get(s['id']), control4_logs=control4_states.get(s['id'])) for s in self.status.values()], mqtt=self.mqtt_state,
                         syslog=self.syslog_state, started_at=self.started_at,
                         last_cycle=self.last_cycle, dropped_logs=self.dropped_logs,
                         retention_minutes=self.cfg["retention_minutes"],

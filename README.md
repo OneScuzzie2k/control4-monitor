@@ -4,13 +4,22 @@ A Home Assistant add-on for watching Control4 controllers and touchscreens and
 preserving evidence when something drops out. Configure your own device IPs in
 Home Assistant. This repository contains generic code only.
 
-**Experimental v0.7.1.** Network monitoring, Control4 management log streams,
-syslog receiving and optional SFTP collection are implemented. CPU/memory statistics and direct Zigbee status are
-not measured. Network monitoring requires no Control4 credentials; SFTP requires
+**Experimental v0.8.0.** Network monitoring, Control4 management log streams,
+syslog receiving and optional SFTP collection are implemented. Zigbee status is
+inferred conservatively from timestamped native radio logs; there is no active
+radio health query. CPU/memory statistics are not measured. Network monitoring requires no Control4 credentials; SFTP requires
 a valid account, readable log files and an available SFTP subsystem.
 
 ## Features
 
+- Separate network and Zigbee status for controllers. Recent successful radio
+  messages verify activity for five minutes; quiet logs show unknown. Error-only
+  controller logging may provide no success messages, even when Zigbee works.
+- Save Zigbee evidence at the first fault. Notify the configured phone only for
+  repeated faults spanning at least two minutes, with gaps no longer than 90
+  seconds. A single fault followed by silence never proves a prolonged outage.
+- A newer successful radio message clears the fault observation and marks its
+  incident recovered. Restarting the add-on resets health observation windows.
 - Add, edit and remove devices in the dashboard. No YAML required.
 - Find Control4 controllers and screens through local SDDP discovery, and review
   results before adding them. Device names/rooms can be changed in the form.
@@ -143,12 +152,14 @@ webhook URL. Only local IP addresses/localhost and `/api/webhook/<id>` paths are
 accepted. Save, then use **Send test alert** and verify it on the chosen phone.
 The URL remains in private add-on data, outside status and evidence exports.
 
-Events are handed to HA only after a controller network outage and its evidence
-have been committed, and fresh network checks continue to show the controller
-unreachable for a further 60 seconds after probe debounce. Brief recovered outages,
+Events are handed to HA only after evidence has been committed. Network alerts
+require fresh checks showing the controller unreachable for a further 60 seconds
+after probe debounce. Zigbee alerts require repeated fresh radio faults spanning
+two minutes, without a successful radio message or gaps over 90 seconds.
+Unknown Zigbee status and single errors never produce a prolonged-fault alert. Brief recovered outages,
 log-stream-only interruptions, partial-service failures, screens, manual captures,
 ordinary log events and incidents predating notification enablement are excluded.
-Related incidents within two minutes are grouped per controller. Failed handoffs
+Related incidents within two minutes are grouped per controller and fault type. Failed handoffs
 retry after 30 seconds, including after restart. Successful handoff state persists.
 HA accepting a webhook does not prove the automation or phone delivered it;
 check HA traces and phone permissions. A crash after handoff but before local
